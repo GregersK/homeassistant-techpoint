@@ -21,8 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     already set up (or ignored) are skipped.
   - `discovery.py` can be run on its own (`python3 discovery.py`) to test the
     search from any computer on the controllers' network.
-- The protocol was reconstructed from the vendor tool and has not yet been
-  verified against a real controller; manual setup is unaffected.
+- The protocol was reconstructed from the vendor tool and verified against two
+  controllers on firmware 3.019.006. Manual setup works as before.
 
 ## [0.11.1] - 2026-11-15
 
