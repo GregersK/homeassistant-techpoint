@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import asdict
+from datetime import timedelta
+from typing import Any
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import discovery_flow
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.typing import ConfigType
 
 from .api.factory import create_client
 from .const import (
@@ -23,6 +30,8 @@ from .const import (
     POLL_INTERVAL_OPTIONS,
 )
 from .coordinator import TechPointCoordinator
+from .discovery import async_discover_controllers, system_members
+from .util import known_system_members
 from .webhook import (
     async_remove_realtime_events,
     async_setup_realtime_events,
@@ -31,6 +40,37 @@ from .webhook import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+# Look for additional (or not yet configured) controllers on the LAN.
+DISCOVERY_INTERVAL = timedelta(minutes=15)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Search the LAN for TechPoint controllers and offer them as discovered."""
+
+    async def _async_discover() -> None:
+        members = known_system_members(hass)
+        for controller in await async_discover_controllers(hass):
+            # Skip controllers that belong to a system already set up (its master,
+            # or a slave that is reached through that master).
+            if controller.host in members or controller.mac in members:
+                continue
+            discovery_flow.async_create_flow(
+                hass,
+                DOMAIN,
+                context={"source": SOURCE_INTEGRATION_DISCOVERY},
+                data=asdict(controller),
+            )
+
+    @callback
+    def _async_start_discovery(*_: Any) -> None:
+        hass.async_create_background_task(_async_discover(), "techpoint-discovery")
+
+    _async_start_discovery()
+    async_track_time_interval(hass, _async_start_discovery, DISCOVERY_INTERVAL, cancel_on_shutdown=True)
+    return True
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -158,6 +198,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "manufacturer": MANUFACTURER,
         "model_controller": MODEL_CONTROLLER,
     }
+
+    # Remember which controllers belong to this system, so the LAN search doesn't
+    # offer its slaves (or the master itself, if it was set up by hostname).
+    if hasattr(client, "list_techpoints"):
+        try:
+            hass.data[DOMAIN][entry.entry_id]["system_members"] = system_members(
+                await client.list_techpoints()
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("TechPoint: could not list the system's controllers: %s", err)
 
     # Real-time events via TechPoint WebHook (LAN only). The id is generated here,
     # before the update listener is attached, so storing it doesn't trigger a reload.
