@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   everything.
 
 ### Fixed
+- **Brand logo size.** `brand/logo.png` was 512×512, but hassfest requires a
+  logo's shortest side to be 128–256 px. That is only a warning for custom
+  integrations, but HACS's inclusion check fails new repositories on it. The
+  logo is now 256×256, and the 512×512 version is kept as `brand/logo@2x.png`
+  for high-resolution screens.
 - **Realtime events no longer trigger a full refresh.** Every forwarded webhook
   event used to refresh all data, including error and uncategorized events. If
   the controller logs events for API calls, that turned polling into a loop
