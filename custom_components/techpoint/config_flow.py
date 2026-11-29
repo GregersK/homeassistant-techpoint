@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, Dict
+from urllib.parse import urlparse
 
 import voluptuous as vol
 
@@ -43,6 +44,9 @@ from .const import (
 )
 from .webhook import get_webhook_url
 from .api.factory import create_client
+from .discovery import DiscoveredController, async_discover_controllers
+
+_MANUAL = "manual"
 
 
 def _ensure_scheme(url: str, default_scheme: str = "https") -> str:
@@ -83,8 +87,28 @@ async def _probe(hass: HomeAssistant, base_url: str, data: Dict[str, Any]) -> No
         await client.list_doors()
 
 
+def _controller_label(controller: DiscoveredController) -> str:
+    label = f"{controller.name or 'TechPoint'} ({controller.host})"
+    if controller.version:
+        label += f", v{controller.version}"
+    return label
+
+
 class TechPointConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    def __init__(self) -> None:
+        self._discovered: Dict[str, DiscoveredController] = {}
+        self._host: str | None = None
+        self._host_name: str | None = None
+
+    def _configured_hosts(self) -> set[str]:
+        hosts: set[str] = set()
+        for entry in self._async_current_entries(include_ignore=False):
+            url = entry.data.get(CONF_BASE_URL)
+            if url and (host := urlparse(_ensure_scheme(url)).hostname):
+                hosts.add(host)
+        return hosts
 
     @staticmethod
     def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> "TechPointOptionsFlowHandler":
@@ -102,7 +126,54 @@ class TechPointConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         mode = user_input[CONF_MODE]
         if mode == MODE_CLOUD:
             return await self.async_step_cloud()
-        return await self.async_step_lan()
+        return await self.async_step_lan_search()
+
+    async def async_step_lan_search(self, user_input: Dict[str, Any] | None = None):
+        """Search the LAN and let the user pick a controller, or fall back to manual entry."""
+        configured = self._configured_hosts()
+        self._discovered = {
+            c.host: c for c in await async_discover_controllers(self.hass) if c.host not in configured
+        }
+        if not self._discovered:
+            return await self.async_step_lan()
+        return await self.async_step_pick_controller()
+
+    async def async_step_pick_controller(self, user_input: Dict[str, Any] | None = None):
+        if user_input is not None:
+            choice = user_input["controller"]
+            if choice != _MANUAL and choice in self._discovered:
+                self._host = choice
+                self._host_name = self._discovered[choice].name
+            return await self.async_step_lan()
+
+        options = {host: _controller_label(c) for host, c in self._discovered.items()}
+        options[_MANUAL] = "Enter address manually"
+        return self.async_show_form(
+            step_id="pick_controller",
+            data_schema=vol.Schema({vol.Required("controller"): vol.In(options)}),
+        )
+
+    async def async_step_integration_discovery(self, discovery_info: Dict[str, Any]):
+        """A controller answered the background LAN search."""
+        host = discovery_info["host"]
+        await self.async_set_unique_id(f"{MODE_LAN}:{_normalize_lan_input(host)}")
+        self._abort_if_unique_id_configured()
+        # Entries set up with a hostname or port have a different unique id.
+        if host in self._configured_hosts():
+            return self.async_abort(reason="already_configured")
+
+        self._host = host
+        self._host_name = discovery_info.get("name")
+        self.context["title_placeholders"] = {"name": self._host_name or host}
+        return await self.async_step_discovery_confirm()
+
+    async def async_step_discovery_confirm(self, user_input: Dict[str, Any] | None = None):
+        if user_input is not None:
+            return await self.async_step_lan()
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            description_placeholders={"name": self._host_name or "TechPoint", "host": self._host or ""},
+        )
 
     async def async_step_lan(self, user_input: Dict[str, Any] | None = None):
         errors: Dict[str, str] = {}
@@ -111,7 +182,9 @@ class TechPointConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             base_url_raw = user_input[CONF_BASE_URL]
             unique_base = _normalize_lan_input(base_url_raw)
             unique_id = f"{MODE_LAN}:{unique_base}"
-            await self.async_set_unique_id(unique_id)
+            # Don't refuse because a "Discovered" card for the same controller is
+            # pending: HA removes that card once this entry is created.
+            await self.async_set_unique_id(unique_id, raise_on_progress=False)
             self._abort_if_unique_id_configured()
 
             data = dict(user_input)
@@ -126,8 +199,8 @@ class TechPointConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return self.async_create_entry(title=title, data=data)
 
         schema = vol.Schema({
-            vol.Required(CONF_BASE_URL): str,
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): str,
+            vol.Required(CONF_BASE_URL, default=self._host or vol.UNDEFINED): str,
+            vol.Optional(CONF_NAME, default=self._host_name or DEFAULT_NAME): str,
             vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.Coerce(int),
             vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL_LAN): bool,
             vol.Optional(CONF_LAN_USERNAME): str,

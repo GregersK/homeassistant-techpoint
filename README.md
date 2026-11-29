@@ -2,7 +2,7 @@
 
 [![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-orange.svg)](https://opensource.org/licenses/BSD-2-Clause)
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-![Version](https://img.shields.io/badge/version-0.11.1-blue.svg)
+![Version](https://img.shields.io/badge/version-0.12.0-blue.svg)
 [![HA min version](https://img.shields.io/badge/Home%20Assistant-%3E%3D2026.3-blue.svg)](https://www.home-assistant.io/)
 
 Custom Home Assistant integration for **TechPoint Access Control Systems** (both cloud and LAN-based controllers).
@@ -45,6 +45,14 @@ Restart Home Assistant.
 1. Go to **Settings → Devices & Services → Add Integration**
 2. Search for **TechPoint**
 3. Choose **Cloud** or **LAN** mode and enter your credentials
+
+### Finding controllers automatically (LAN)
+
+In LAN mode, setup first searches the network the way TechSolutions' own tool does (UDP broadcast on port 7020) and lists the controllers that answer, so you only pick one and enter the login. Once the integration is installed, Home Assistant also searches every 15 minutes and shows new controllers under **Settings → Devices & Services → Discovered**.
+
+The search only reaches controllers on the same network segment as Home Assistant (broadcasts don't pass routers or VPNs), and Home Assistant must use the host network (as Home Assistant OS does). If nothing is found, enter the address manually.
+
+To test the search from any computer on the controllers' network, run `python3 custom_components/techpoint/discovery.py` (close TechSolutions' tool first; it uses the same port).
 
 ### Prerequisites
 

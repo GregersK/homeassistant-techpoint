@@ -39,7 +39,23 @@
         },
         "description": "Enter only the IP/host. The integration will automatically use /api/v1. If your controller uses a self-signed certificate, keep SSL verify off.",
         "title": "TechPoint (LAN)"
+      },
+      "pick_controller": {
+        "title": "Choose controller",
+        "description": "These TechPoint controllers answered on the network. Pick one, or enter its address manually.",
+        "data": {
+          "controller": "Controller"
+        }
+      },
+      "discovery_confirm": {
+        "title": "TechPoint found",
+        "description": "Found {name} at {host}. Continue to enter its login details."
       }
+    },
+    "flow_title": "{name}",
+    "abort": {
+      "already_configured": "This controller is already configured",
+      "already_in_progress": "Setup of this controller is already in progress"
     }
   },
   "entity": {

@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-11-29
+
+### Added
+- **Controllers are found automatically on the LAN.** TechPoint controllers
+  don't announce themselves over mDNS or SSDP and have no common MAC prefix, so
+  the integration now uses the same UDP broadcast search as TechSolutions' own
+  tool (port 7020, `InitialBroadcast` / `InitialBroadcastResponse`).
+  - Choosing LAN in setup searches first and lists the controllers that
+    answered (name, address, firmware version); picking one fills in the
+    address and name, so only the login is left. "Enter address manually" is
+    always available.
+  - While the integration is installed, Home Assistant searches every 15
+    minutes and offers new controllers under *Discovered*. Controllers that are
+    already set up (or ignored) are skipped.
+  - `discovery.py` can be run on its own (`python3 discovery.py`) to test the
+    search from any computer on the controllers' network.
+- The protocol was reconstructed from the vendor tool and has not yet been
+  verified against a real controller; manual setup is unaffected.
+
 ## [0.11.1] - 2026-11-15
 
 ### Changed
