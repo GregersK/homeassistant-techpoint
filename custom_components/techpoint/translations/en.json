@@ -3,7 +3,9 @@
     "error": {
       "auth": "Authentication failed",
       "cannot_connect": "Failed to connect",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "is_slave": "{name} is a slave; only the master of a system can be added, and it gives access to the whole system. The address of its master, {master} ({master_host}), has been filled in: enter the password and continue.",
+      "is_slave_unknown_master": "{name} is a slave; only the master of a system can be added, and it gives access to the whole system. Enter the master's address instead."
     },
     "step": {
       "user": {
@@ -50,10 +52,6 @@
       "discovery_confirm": {
         "title": "TechPoint found",
         "description": "Found {name} at {host}. Continue to enter its login details."
-      },
-      "slave_confirm": {
-        "title": "This controller is a slave",
-        "description": "{name} is a slave in a system whose master is {master} ({master_host}). Normally only the master is added: it gives access to the whole system. Add this controller anyway?"
       }
     },
     "flow_title": "{name}",

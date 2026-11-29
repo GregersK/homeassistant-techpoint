@@ -118,8 +118,6 @@ class TechPointConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._discovered: Dict[str, DiscoveredController] = {}
         self._host: str | None = None
         self._host_name: str | None = None
-        self._pending_data: Dict[str, Any] | None = None
-        self._master: Dict[str, Any] = {}
 
     def _configured_hosts(self) -> set[str]:
         hosts: set[str] = set()
@@ -200,6 +198,8 @@ class TechPointConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_lan(self, user_input: Dict[str, Any] | None = None):
         errors: Dict[str, str] = {}
+        placeholders: Dict[str, str] = {}
+        username = vol.UNDEFINED
 
         if user_input is not None:
             base_url_raw = user_input[CONF_BASE_URL]
@@ -219,37 +219,34 @@ class TechPointConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "auth" if _is_auth_error(err) else "cannot_connect"
             else:
                 master = await _master_if_slave(self.hass, base_url_raw, data)
-                if master is not None:
-                    # Normally only the master is added; it covers the whole system.
-                    self._pending_data = data
-                    self._master = master
-                    return await self.async_step_slave_confirm()
-                title = data.get(CONF_NAME) or DEFAULT_NAME
-                return self.async_create_entry(title=title, data=data)
+                if master is None:
+                    title = data.get(CONF_NAME) or DEFAULT_NAME
+                    return self.async_create_entry(title=title, data=data)
+                # Only the master may be added: it covers the whole system and its
+                # slaves are reached through it. Point the form at the master instead.
+                errors["base"] = "is_slave" if master.get("ipAddress") else "is_slave_unknown_master"
+                placeholders = {
+                    "name": data.get(CONF_NAME) if data.get(CONF_NAME) not in (None, "", DEFAULT_NAME) else base_url_raw,
+                    "master": master.get("name") or master.get("ipAddress") or "?",
+                    "master_host": master.get("ipAddress") or "?",
+                }
+                if master.get("ipAddress"):
+                    self._host = master["ipAddress"]
+                    self._host_name = master.get("name") or self._host_name
+                username = user_input.get(CONF_LAN_USERNAME) or vol.UNDEFINED
 
         schema = vol.Schema({
             vol.Required(CONF_BASE_URL, default=self._host or vol.UNDEFINED): str,
             vol.Optional(CONF_NAME, default=self._host_name or DEFAULT_NAME): str,
             vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.Coerce(int),
             vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL_LAN): bool,
-            vol.Optional(CONF_LAN_USERNAME): str,
+            vol.Optional(CONF_LAN_USERNAME, default=username): str,
             vol.Optional(CONF_LAN_PASSWORD): str,
             vol.Optional(CONF_LAN_TOKEN): str,
         })
 
-        return self.async_show_form(step_id="lan", data_schema=schema, errors=errors)
-
-    async def async_step_slave_confirm(self, user_input: Dict[str, Any] | None = None):
-        data = self._pending_data or {}
-        if user_input is not None:
-            return self.async_create_entry(title=data.get(CONF_NAME) or DEFAULT_NAME, data=data)
         return self.async_show_form(
-            step_id="slave_confirm",
-            description_placeholders={
-                "name": data.get(CONF_NAME) or DEFAULT_NAME,
-                "master": self._master.get("name") or "TechPoint",
-                "master_host": self._master.get("ipAddress") or "?",
-            },
+            step_id="lan", data_schema=schema, errors=errors, description_placeholders=placeholders
         )
 
     async def async_step_cloud(self, user_input: Dict[str, Any] | None = None):
