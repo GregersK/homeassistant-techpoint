@@ -1,7 +1,7 @@
 # TechPoint Home Assistant Integration
 
 [![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-orange.svg)](https://opensource.org/licenses/BSD-2-Clause)
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
 ![Version](https://img.shields.io/badge/version-0.12.0-blue.svg)
 [![HA min version](https://img.shields.io/badge/Home%20Assistant-%3E%3D2026.3-blue.svg)](https://www.home-assistant.io/)
 
@@ -18,18 +18,27 @@ Custom Home Assistant integration for **TechPoint Access Control Systems** (both
 - **Sensors & State**: Door status, door open and tamper sensors, cardholder count, and a live event log
 - **Access Management**: Full cardholder and card management with example dashboard
 - **Dashboard generator**: One service call builds ready-made dashboard cards for all your doors, outputs, zones and areas
+- **Automatic discovery**: Finds TechPoint controllers on the LAN, offers new ones under *Discovered*, and knows master from slave
 - **Self-maintaining**: Entities for doors/outputs removed on the controller are cleaned up automatically, and a temporary connection problem recovers on its own without a reload
 
 ## Installation
 
 ### Via HACS (recommended)
 
-1. Open **HACS** in Home Assistant
-2. Go to **Integrations**
-3. Click the three-dot menu → **Custom repositories**
-4. Add `https://github.com/GregersK/homeassistant-techpoint` as an **Integration**
-5. Click **TechPoint** → **Download**
-6. Restart Home Assistant
+TechPoint is in the HACS default store.
+
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=GregersK&repository=homeassistant-techpoint&category=integration)
+
+1. Open **HACS** in Home Assistant and search for **TechPoint**
+2. Open it and click **Download**
+3. Restart Home Assistant
+4. Add the integration (see [Setup](#setup))
+
+If TechPoint doesn't show up in the search (for example on an older HACS installation that hasn't refreshed its list), add it as a custom repository instead:
+
+1. In **HACS**, click the three-dot menu → **Custom repositories**
+2. Add `https://github.com/GregersK/homeassistant-techpoint` with type **Integration**
+3. Click **TechPoint** → **Download**, then restart Home Assistant
 
 ### Manual
 

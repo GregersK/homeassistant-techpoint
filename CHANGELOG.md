@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     set up, the integration reads the system's controllers from the master
     (`GET /techpoints`) and no longer offers its slaves. Choosing a slave in
     setup shows a warning naming its master, but can still be confirmed.
+
+### Changed
+- TechPoint is now in the HACS default store. The README install section now
+  starts with the HACS search (plus a "open in HACS" button), and keeps the
+  custom repository steps as a fallback.
   - `discovery.py` can be run on its own (`python3 discovery.py`) to test the
     search from any computer on the controllers' network.
 - The protocol was reconstructed from the vendor tool and verified against two
