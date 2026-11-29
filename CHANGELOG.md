@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.1] - 2026-11-29
+
+### Changed
+- **Slaves can no longer be added.** Only the master of a multi-TechPoint
+  system can be set up; it covers the whole system. If setup targets a slave
+  (detected after login from the controller's `GET /techpoints`), it is
+  refused and the form is filled in with the master's address and name, so
+  only the password has to be entered again. This replaces the 0.12.0 warning
+  that could be confirmed anyway.
+- **New logo** from TechSolutions. `brand/icon.png` (256×256) and
+  `brand/icon@2x.png` (512×512) use it; the old photo-based `logo.png` /
+  `logo@2x.png` are removed, so Home Assistant falls back to the icon wherever
+  it shows a logo. The legacy images in the integration folder and the
+  repository root are updated too.
+
 ## [0.12.0] - 2026-11-29
 
 ### Added
