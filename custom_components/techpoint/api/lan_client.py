@@ -36,6 +36,7 @@ from ..endpoints_lan import (
     PATH_GLOBAL_DOOR_CONTROL,
     PATH_THREAT_LEVEL,
     PATH_IO_USERDEFINED,
+    PATH_TECHPOINTS,
     map_doors_status_response,
     map_intrusion_status_response,
     map_access_groups_response,
@@ -472,6 +473,10 @@ class LanApiClient(BaseApiClient):
     async def get_api_info(self) -> Any:
         """Return API version info (GET /info/api)."""
         return await self._request("GET", "/info/api")
+
+    async def list_techpoints(self) -> List[Dict[str, Any]]:
+        """All controllers in the system, with ipAddress, macAddress and isMaster (GET /techpoints)."""
+        return _records(await self._request("GET", PATH_TECHPOINTS))
 
     # ---------- Events / WebHook (LAN) ----------
     async def get_event_types_static_config(self) -> Any:

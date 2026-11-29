@@ -4,6 +4,17 @@ import re
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 
+def known_system_members(hass: Any) -> set[str]:
+    """IPs and MACs of every controller in the systems that are already set up."""
+    from .const import DOMAIN
+
+    members: set[str] = set()
+    for data in (hass.data.get(DOMAIN) or {}).values():
+        if isinstance(data, dict):
+            members |= data.get("system_members") or set()
+    return members
+
+
 def normalize_id(v: Any) -> Any:
     """Return a usable scalar id from either an int/str or {'id': ...}-style objects."""
     if isinstance(v, dict):

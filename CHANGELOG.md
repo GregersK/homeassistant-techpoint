@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - While the integration is installed, Home Assistant searches every 15
     minutes and offers new controllers under *Discovered*. Controllers that are
     already set up (or ignored) are skipped.
+  - **Master/slave systems:** only the master is normally added. Once it is
+    set up, the integration reads the system's controllers from the master
+    (`GET /techpoints`) and no longer offers its slaves. Choosing a slave in
+    setup shows a warning naming its master, but can still be confirmed.
   - `discovery.py` can be run on its own (`python3 discovery.py`) to test the
     search from any computer on the controllers' network.
 - The protocol was reconstructed from the vendor tool and verified against two

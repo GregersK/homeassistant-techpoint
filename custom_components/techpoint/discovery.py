@@ -14,8 +14,8 @@ import logging
 import socket
 import struct
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
-from typing import Iterable, Optional
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Optional
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +54,8 @@ class DiscoveredController:
     product: Optional[str] = None
     vendor: Optional[str] = None
     version: Optional[str] = None
+    # Every attribute of the reply (minus the wrapped session key), for diagnostics.
+    attributes: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 def crc16_arc(data: bytes) -> int:
@@ -80,7 +82,7 @@ def build_request() -> bytes:
     return _frame(_BOM + xml.encode("utf-8"))
 
 
-def _normalize_mac(mac: Optional[str]) -> Optional[str]:
+def normalize_mac(mac: Optional[str]) -> Optional[str]:
     if not mac:
         return None
     digits = "".join(c for c in mac.lower() if c in "0123456789abcdef")
@@ -115,15 +117,34 @@ def parse_response(packet: bytes, sender_ip: str) -> Optional[DiscoveredControll
     if root.tag != "message" or root.get("type") != "InitialBroadcastResponse":
         return None
     ipv4 = root.find("ipv4")
+    attributes = {k: v for k, v in root.attrib.items() if k != "encryptionKey"}
+    if ipv4 is not None:
+        attributes.update({f"ipv4.{k}": v for k, v in ipv4.attrib.items()})
     return DiscoveredController(
         # The address it answered from is the one HA can reach it on.
         host=sender_ip,
-        mac=_normalize_mac(ipv4.get("mac") if ipv4 is not None else None),
+        mac=normalize_mac(ipv4.get("mac") if ipv4 is not None else None),
         name=root.get("name") or None,
         product=root.get("product") or None,
         vendor=root.get("vendor") or None,
         version=root.get("version") or None,
+        attributes=attributes,
     )
+
+
+def system_members(techpoints: Iterable[dict[str, Any]]) -> set[str]:
+    """IP addresses and MACs of every controller in a system, from GET /techpoints.
+
+    In a multi-TechPoint system only the master is normally added; its slaves
+    answer the search too and must not be offered again.
+    """
+    members: set[str] = set()
+    for tp in techpoints:
+        if ip := str(tp.get("ipAddress") or "").strip():
+            members.add(ip)
+        if mac := normalize_mac(tp.get("macAddress")):
+            members.add(mac)
+    return members
 
 
 class _SearchProtocol(asyncio.DatagramProtocol):
@@ -195,4 +216,6 @@ if __name__ == "__main__":
     found = asyncio.run(async_search(["255.255.255.255"]))
     for controller in found:
         print(controller)
+        for key, value in controller.attributes.items():
+            print(f"    {key} = {value}")
     print(f"{len(found)} controller(s) found")

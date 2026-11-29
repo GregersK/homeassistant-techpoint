@@ -50,6 +50,10 @@
       "discovery_confirm": {
         "title": "TechPoint found",
         "description": "Found {name} at {host}. Continue to enter its login details."
+      },
+      "slave_confirm": {
+        "title": "This controller is a slave",
+        "description": "{name} is a slave in a system whose master is {master} ({master_host}). Normally only the master is added: it gives access to the whole system. Add this controller anyway?"
       }
     },
     "flow_title": "{name}",

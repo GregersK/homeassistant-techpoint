@@ -94,6 +94,9 @@ PATH_THREAT_LEVEL = "/management/threatLevel"             # GET/POST
 # User-defined I/O (v1.13.0) – ioType 28=inputs, 29=outputs
 PATH_IO_USERDEFINED = "/config/io/userdefined"            # GET/POST
 
+# Controllers in a multi-TechPoint system (ipAddress, macAddress, isMaster)
+PATH_TECHPOINTS = "/techpoints"                           # GET
+
 # ------- Builders -------
 def build_doors_status_body(include_access_rights: bool = False) -> Dict[str, Any]:
     return {"doorFilter": {"includeAccessRights": bool(include_access_rights)}}

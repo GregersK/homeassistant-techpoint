@@ -50,6 +50,8 @@ Restart Home Assistant.
 
 In LAN mode, setup first searches the network the way TechSolutions' own tool does (UDP broadcast on port 7020) and lists the controllers that answer, so you only pick one and enter the login. Once the integration is installed, Home Assistant also searches every 15 minutes and shows new controllers under **Settings → Devices & Services → Discovered**.
 
+In a master/slave system, add the master: it covers the whole system. Once it is set up, its slaves are no longer offered, and if you pick a slave during setup you get a warning naming its master.
+
 The search only reaches controllers on the same network segment as Home Assistant (broadcasts don't pass routers or VPNs), and Home Assistant must use the host network (as Home Assistant OS does). If nothing is found, enter the address manually.
 
 To test the search from any computer on the controllers' network, run `python3 custom_components/techpoint/discovery.py` (close TechSolutions' tool first; it uses the same port).

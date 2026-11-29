@@ -50,6 +50,10 @@
       "discovery_confirm": {
         "title": "TechPoint fundet",
         "description": "Fandt {name} på {host}. Fortsæt for at indtaste login."
+      },
+      "slave_confirm": {
+        "title": "Denne controller er en slave",
+        "description": "{name} er slave i et anlæg, hvor {master} ({master_host}) er master. Normalt tilføjer man kun masteren, som giver adgang til hele anlægget. Tilføj denne controller alligevel?"
       }
     },
     "flow_title": "{name}",

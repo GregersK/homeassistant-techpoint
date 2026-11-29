@@ -30,7 +30,8 @@ from .const import (
     POLL_INTERVAL_OPTIONS,
 )
 from .coordinator import TechPointCoordinator
-from .discovery import async_discover_controllers
+from .discovery import async_discover_controllers, system_members
+from .util import known_system_members
 from .webhook import (
     async_remove_realtime_events,
     async_setup_realtime_events,
@@ -50,7 +51,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Search the LAN for TechPoint controllers and offer them as discovered."""
 
     async def _async_discover() -> None:
+        members = known_system_members(hass)
         for controller in await async_discover_controllers(hass):
+            # Skip controllers that belong to a system already set up (its master,
+            # or a slave that is reached through that master).
+            if controller.host in members or controller.mac in members:
+                continue
             discovery_flow.async_create_flow(
                 hass,
                 DOMAIN,
@@ -192,6 +198,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "manufacturer": MANUFACTURER,
         "model_controller": MODEL_CONTROLLER,
     }
+
+    # Remember which controllers belong to this system, so the LAN search doesn't
+    # offer its slaves (or the master itself, if it was set up by hostname).
+    if hasattr(client, "list_techpoints"):
+        try:
+            hass.data[DOMAIN][entry.entry_id]["system_members"] = system_members(
+                await client.list_techpoints()
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("TechPoint: could not list the system's controllers: %s", err)
 
     # Real-time events via TechPoint WebHook (LAN only). The id is generated here,
     # before the update listener is attached, so storing it doesn't trigger a reload.
