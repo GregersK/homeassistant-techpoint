@@ -7,7 +7,7 @@ _LOGGER = _logging.getLogger(__name__)
 # Door/area/zone configuration (names, links) rarely changes; refetching it on
 # every poll doubled the load on the controller's small embedded web server.
 _CONFIG_CACHE_TTL_S = 900
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientOSError, ServerDisconnectedError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..const import CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL_LAN
@@ -107,6 +107,18 @@ def _io_records(js: Any) -> list[dict[str, Any]]:
         return []
     return []
 
+# Endpoints that use POST only to carry a filter body: reading them twice is harmless.
+_READ_ONLY_POSTS = frozenset({
+    PATH_DOORS_CONFIG,
+    PATH_DOORS_STATUS_LIST,
+    PATH_INTRUSION_STATUS,
+    PATH_INTRUSION_AREAS_CONFIG,
+    PATH_INTRUSION_ZONES_CONFIG,
+    PATH_CARD_HOLDERS_FILTER,
+    PATH_CARDS_FILTER,
+})
+
+
 class LanApiClient(BaseApiClient):
     """LAN klient med Basic eller Bearer alt efter din konfiguration."""
 
@@ -146,6 +158,26 @@ class LanApiClient(BaseApiClient):
     async def _request(
         self, method: str, path: str, params: Optional[Dict[str, Any]] = None, body: Optional[Any] = None
     ) -> Any:
+        # The controller may close a keep-alive connection just as it is reused, so
+        # the request fails although the controller is fine. Requests that only read
+        # are resent once on a fresh connection; commands are never resent.
+        attempts = 2 if method == "GET" or (method == "POST" and path in _READ_ONLY_POSTS) else 1
+        for attempt in range(attempts):
+            try:
+                return await self._send(method, path, params, body)
+            except (ServerDisconnectedError, ClientOSError) as e:
+                if attempt + 1 < attempts:
+                    _LOGGER.debug("TechPoint: connection dropped (%s), resending %s %s", e, method, path)
+                    continue
+                raise RuntimeError(f"LAN API error: {e}") from e
+            except asyncio.TimeoutError as e:
+                raise RuntimeError("LAN API timeout") from e
+            except ClientError as e:
+                raise RuntimeError(f"LAN API error: {e}") from e
+
+    async def _send(
+        self, method: str, path: str, params: Optional[Dict[str, Any]], body: Optional[Any]
+    ) -> Any:
         url = f"{self.base_url}{path}"
         headers = self._headers()
         # TechPoint requires Content-Type: application/json AND a valid JSON body on every
@@ -156,31 +188,26 @@ class LanApiClient(BaseApiClient):
         if self.data.get("lan_username") or self.data.get("lan_password"):
             from aiohttp import BasicAuth
             auth = BasicAuth(self.data.get("lan_username") or "", self.data.get("lan_password") or "")
-        try:
-            async with self._request_lock, self.session.request(
-                method, url, headers=headers, params=params, json=effective_body, auth=auth, timeout=25
-            ) as resp:
-                # Giv bedre fejlbeskeder end aiohttp's raise_for_status (som ikke viser body)
-                if resp.status >= 400:
-                    txt = await resp.text()
-                    try:
-                        js_err = json.loads(txt) if txt else None
-                    except Exception:
-                        js_err = None
-                    detail = js_err or txt
-                    raise RuntimeError(
-                        f"LAN API error: {resp.status}, message={detail}, url='{url}'"
-                    )
-                ctype = resp.headers.get("Content-Type", "")
-                if "json" in ctype:
-                    return await resp.json(content_type=None)
+        async with self._request_lock, self.session.request(
+            method, url, headers=headers, params=params, json=effective_body, auth=auth, timeout=25
+        ) as resp:
+            # Giv bedre fejlbeskeder end aiohttp's raise_for_status (som ikke viser body)
+            if resp.status >= 400:
                 txt = await resp.text()
-                try: return json.loads(txt)
-                except Exception: return txt
-        except asyncio.TimeoutError as e:
-            raise RuntimeError("LAN API timeout") from e
-        except ClientError as e:
-            raise RuntimeError(f"LAN API error: {e}") from e
+                try:
+                    js_err = json.loads(txt) if txt else None
+                except Exception:
+                    js_err = None
+                detail = js_err or txt
+                raise RuntimeError(
+                    f"LAN API error: {resp.status}, message={detail}, url='{url}'"
+                )
+            ctype = resp.headers.get("Content-Type", "")
+            if "json" in ctype:
+                return await resp.json(content_type=None)
+            txt = await resp.text()
+            try: return json.loads(txt)
+            except Exception: return txt
 
     # ---------- Doors ----------
     async def list_doors(self) -> List[Dict[str, Any]]:

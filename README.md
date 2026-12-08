@@ -2,7 +2,7 @@
 
 [![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-orange.svg)](https://opensource.org/licenses/BSD-2-Clause)
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
-![Version](https://img.shields.io/badge/version-0.12.1-blue.svg)
+![Version](https://img.shields.io/badge/version-0.12.2-blue.svg)
 [![HA min version](https://img.shields.io/badge/Home%20Assistant-%3E%3D2026.3-blue.svg)](https://www.home-assistant.io/)
 
 Custom Home Assistant integration for **TechPoint Access Control Systems** (both cloud and LAN-based controllers).
@@ -181,7 +181,7 @@ You get one card per door (lock, open/tamper sensors, mode select, pulse button)
 
 When a door, zone, area or I/O is deleted on the TechPoint controller, its entities are removed automatically once several consecutive polls confirm it is gone, so a single failed request never deletes anything. Run `techpoint.cleanup_stale_entities` to clean up immediately.
 
-If the controller or network is briefly unreachable, affected data is retried with increasing intervals (10 s up to 5 min), and everything resumes as soon as the controller answers again — no reload needed.
+A single failed request never blanks entities: they keep their last values, reads are resent once if the connection was dropped, and the next poll retries right away. Only if the controller keeps failing for 30 seconds do entities show as unavailable/unknown; retries then back off (up to 5 min) and everything resumes as soon as the controller answers again — no reload needed.
 
 ## Access Management Package
 

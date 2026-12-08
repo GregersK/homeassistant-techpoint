@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.2] - 2026-12-08
+
+### Fixed
+- **Entities briefly going unavailable for a few seconds.** Since 0.11.1 a
+  single failed request emptied that data type at once: one failed door poll
+  made every door lock unavailable until the next door poll, and one failed
+  input poll left the inputs unknown and paused them for 10 seconds. With the
+  faster polling this happened more often, typically when the controller
+  closed a keep-alive connection just as it was reused.
+  - Read requests (GET, and the POSTs that only carry a filter) are resent once
+    on a fresh connection when the connection was dropped or reset. Commands
+    such as opening a door are never resent.
+  - A failed poll keeps the last known values. Data is only cleared once that
+    data type has kept failing for 30 seconds, so a real outage still shows.
+  - The first failure is retried at the next regular poll instead of after a
+    10-second pause, and is logged at debug level; repeated failures still back
+    off and log a warning.
+
 ## [0.12.1] - 2026-11-29
 
 ### Changed

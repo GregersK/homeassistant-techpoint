@@ -14,7 +14,12 @@ _LOGGER = logging.getLogger(__name__)
 # Backoff schedule (seconds) applied per resource key after a fetch failure, so a
 # transient glitch heals itself instead of disabling that data type until the
 # integration is reloaded. Capped at the last value.
-_RETRY_BACKOFF_S = (10, 30, 60, 120, 300)
+_RETRY_BACKOFF_S = (0, 10, 30, 60, 120, 300)
+
+# How long a data type may keep failing before its last known values are cleared
+# (entities then show unavailable/unknown). A single failed request never blanks
+# entities; a real outage still shows within this time.
+_STALE_AFTER_S = 30.0
 
 # Each poll group is fetched on its own interval. Most ticks therefore send only a
 # single small request (the inputs) to the controller's embedded web server.
@@ -76,6 +81,7 @@ class TechPointCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         # and retries on its own; it never disables a data type permanently.
         self._key_fail_count: dict[str, int] = {}
         self._key_retry_after: dict[str, float] = {}
+        self._key_failing_since: dict[str, float] = {}
         # Doors are always fetched (never backed off), so a doors failure means the
         # controller is unreachable, and the next doors success means it is back.
         self._controller_down = False
@@ -134,7 +140,10 @@ class TechPointCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         self._key_fail_count[key] = count
         backoff = _RETRY_BACKOFF_S[min(count, len(_RETRY_BACKOFF_S)) - 1]
         self._key_retry_after[key] = now + backoff
-        _LOGGER.warning("TechPoint: %s fetch failed (retrying in %ss): %s", key, backoff, err)
+        self._key_failing_since.setdefault(key, now)
+        # A one-off failure is routine on a busy LAN; only repeated ones are worth a warning.
+        log = _LOGGER.warning if count > 1 else _LOGGER.debug
+        log("TechPoint: %s fetch failed (attempt %s, retrying in %ss): %s", key, count, backoff, err)
 
     def _schedule_next(self, now: float) -> None:
         """Wake up exactly when the next poll group is due, instead of on a fixed tick."""
@@ -166,14 +175,13 @@ class TechPointCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         ok_keys: set[str] = set()
         for key, val in zip(keys, results):
             if isinstance(val, Exception):
+                # The last known values stay in place through a brief glitch.
                 if key == "doors":
-                    _LOGGER.debug("TechPoint: doors fetch failed: %s", val)
-                    data["doors"] = []
                     self._controller_down = True
+                    self._key_failing_since.setdefault("doors", now)
+                    _LOGGER.debug("TechPoint: doors fetch failed: %s", val)
                 else:
                     self._record_failure(key, now, val)
-                    if key in data:
-                        data[key] = _DATA_DEFAULTS[key]
                 continue
             if key == "doors" and self._controller_down:
                 # The controller is reachable again: retry everything that backed off
@@ -181,8 +189,10 @@ class TechPointCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 self._controller_down = False
                 self._key_fail_count.clear()
                 self._key_retry_after.clear()
+                self._key_failing_since.clear()
             self._key_fail_count.pop(key, None)
             self._key_retry_after.pop(key, None)
+            self._key_failing_since.pop(key, None)
             ok_keys.add(key)
             if key == "cardholders_meta":
                 data["cardholder_count"] = val.get("count") if isinstance(val, dict) else None
@@ -192,6 +202,12 @@ class TechPointCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 data["threat_level"] = (val or {}).get("currentThreatLevel", {}).get("level")
             else:
                 data[key] = val or _DATA_DEFAULTS.get(key, [])
+
+        # Clear what has kept failing for too long, including keys that are waiting
+        # out a backoff and weren't attempted this cycle, so a real outage shows.
+        for key, since in self._key_failing_since.items():
+            if now - since >= _STALE_AFTER_S and key in data:
+                data[key] = _DATA_DEFAULTS[key]
 
         self.last_cycle_ok_keys = ok_keys
         self._schedule_next(time.monotonic())
