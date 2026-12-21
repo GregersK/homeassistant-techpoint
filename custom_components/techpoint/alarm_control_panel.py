@@ -10,10 +10,9 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import TechPointCoordinator
+from .coordinator import TechPointCoordinator, TechPointEntity
 from .device import make_device_context, build_device_info, entity_name
 
 # TechPoint's intrusion API only offers Set/Unset for an area (no partial set or
@@ -47,14 +46,14 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class TechPointAreaAlarm(CoordinatorEntity, AlarmControlPanelEntity):
+class TechPointAreaAlarm(TechPointEntity, AlarmControlPanelEntity):
     _attr_has_entity_name = True
     _attr_supported_features = FEATURES
     _attr_code_arm_required = False
     _attr_code_disarm_required = False
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, area: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "areas")
         self._entry_id = entry_id
         self._area_id = area["id"]
         self._io_id = area["io_id"]
@@ -93,13 +92,13 @@ class TechPointAreaAlarm(CoordinatorEntity, AlarmControlPanelEntity):
         # TechPoint: command 2 = Unset (disarm)
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.intrusion_command([self._io_id], 2)
-        await self.coordinator.async_request_group_refresh("areas")
+        self.coordinator.async_confirm_command("areas", self._area_id)
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
         # TechPoint: command 3 = Set (arm)
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.intrusion_command([self._io_id], 3)
-        await self.coordinator.async_request_group_refresh("areas")
+        self.coordinator.async_confirm_command("areas", self._area_id)
 
     @property
     def extra_state_attributes(self):

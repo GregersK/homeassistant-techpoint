@@ -565,13 +565,10 @@ async def _handle_webhook(hass: HomeAssistant, webhook_id: str, request):
     if forwarded:
         _LOGGER.debug("TechPoint webhook: forwarded %s event(s)", forwarded)
     # Pick up the changed state now instead of at the next poll, fetching only what
-    # the events relate to. The coordinator's debouncer collapses bursts of events.
+    # the events relate to. The coordinator collapses bursts of events.
     coordinator = entry_data.get("coordinator")
     if refresh_groups and coordinator is not None:
-        hass.async_create_task(
-            coordinator.async_request_group_refresh(*sorted(refresh_groups)),
-            "techpoint webhook refresh",
-        )
+        coordinator.async_event_refresh(*sorted(refresh_groups))
 
 
 def _build_event_filter(

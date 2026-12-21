@@ -118,7 +118,15 @@ Each kind of data is fetched on its own schedule, so the time-critical inputs ca
 | Alarm zones | 60 s |
 | Other (global door control, threat level) | 60 s |
 
-Requests are sent one at a time. Door/area/zone names, the API version and the cardholder count are refreshed every 15 minutes. A command from Home Assistant, or a realtime event from the controller, refreshes only the data it concerns right away.
+Requests are sent one at a time. Door/area/zone names and the cardholder count are refreshed every 15 minutes. A command from Home Assistant, or a realtime event from the controller, refreshes only the data it concerns within a second or two.
+
+### Reducing the load on the controller
+
+- Data that no enabled entity uses is not fetched at all. If you don't use e.g. the alarm areas or the inputs, disable those entities in Home Assistant and their polling stops.
+- If [realtime events](#real-time-events-lan-only) report your door and alarm changes, polling them is only a safety net: set **Doors** and **Alarm areas** to 60 s.
+- On a slow controller, everything except the inputs is automatically polled less often than configured, so it takes at most about 15% of the controller's time.
+
+To see how hard the controller is worked, download the integration's diagnostics (**Settings → Devices & services → TechPoint → ⋮ → Download diagnostics**): `requests` shows the requests per minute and the response time of each endpoint.
 
 ## Device Grouping
 
@@ -181,7 +189,7 @@ You get one card per door (lock, open/tamper sensors, mode select, pulse button)
 
 When a door, zone, area or I/O is deleted on the TechPoint controller, its entities are removed automatically once several consecutive polls confirm it is gone, so a single failed request never deletes anything. Run `techpoint.cleanup_stale_entities` to clean up immediately.
 
-A single failed request never blanks entities: they keep their last values, reads are resent once if the connection was dropped, and the next poll retries right away. Only if the controller keeps failing for 30 seconds do entities show as unavailable/unknown; retries then back off (up to 5 min) and everything resumes as soon as the controller answers again — no reload needed.
+A single failed request never blanks entities: they keep their last values, reads are resent once if the connection was dropped, and it is retried after 5 seconds. Only if the controller keeps failing for 30 seconds do entities show as unavailable/unknown. A controller that does not answer is tried every 10 seconds, and everything resumes as soon as it answers again — no reload needed. If it does not answer while Home Assistant starts, setup is retried automatically.
 
 ## Access Management Package
 

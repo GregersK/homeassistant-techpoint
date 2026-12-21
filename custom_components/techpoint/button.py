@@ -6,10 +6,9 @@ from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import TechPointCoordinator
+from .coordinator import TechPointCoordinator, TechPointEntity
 from .device import make_device_context, build_device_info, entity_name
 from .util import find_by_id, normalize_id
 
@@ -38,7 +37,7 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class TechPointDoorPulseButton(CoordinatorEntity, ButtonEntity):
+class TechPointDoorPulseButton(TechPointEntity, ButtonEntity):
     """Momentary 'pulse open' button for a single door."""
 
     _attr_has_entity_name = True
@@ -49,7 +48,7 @@ class TechPointDoorPulseButton(CoordinatorEntity, ButtonEntity):
         entry_id: str,
         door: dict[str, Any],
     ) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "doors")
         self._entry_id = entry_id
         self._door_id = normalize_id(door.get("id"))
         self._attr_unique_id = f"{entry_id}_door_{self._door_id}_pulse"
@@ -76,7 +75,7 @@ class TechPointDoorPulseButton(CoordinatorEntity, ButtonEntity):
         """Send a pulse (Release) command to the door and refresh state."""
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.set_door_status(self._door_id, "Release")
-        await self.coordinator.async_request_group_refresh("doors")
+        self.coordinator.async_confirm_command("doors", self._door_id)
 
     @property
     def extra_state_attributes(self):

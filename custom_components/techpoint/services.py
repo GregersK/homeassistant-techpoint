@@ -108,6 +108,11 @@ def _stale_entity_ids_for_entry(
     ent_reg = er.async_get(hass)
     missing_counts: dict[str, int] = entry_data.setdefault("_stale_missing_counts", {})
 
+    # Most polls fetch only inputs or nothing with entities to check.
+    valid_ids = {k: _valid_ids_for_key(snapshot, k) for k in UID_KIND_TO_DATA_KEY.values() if k in ok_keys}
+    if not valid_ids:
+        return []
+
     stale: list[str] = []
     seen: set[str] = set()
 
@@ -119,12 +124,12 @@ def _stale_entity_ids_for_entry(
             continue
         kind, obj_id, _sub = parsed
         data_key = UID_KIND_TO_DATA_KEY[kind]
-        if data_key not in ok_keys:
+        if data_key not in valid_ids:
             # Not fetched (or failed) on this poll — don't trust absence, but keep
             # any running miss count so polls that skip this kind don't reset it.
             seen.add(ent.unique_id)
             continue
-        if obj_id in _valid_ids_for_key(snapshot, data_key):
+        if obj_id in valid_ids[data_key]:
             missing_counts.pop(ent.unique_id, None)
             continue
         seen.add(ent.unique_id)
@@ -296,10 +301,15 @@ async def async_register_services(hass: HomeAssistant) -> None:
         _fire(hass, f"{DOMAIN}_cache", {"entry_id": call.data.get("entry_id"), **snap})
         return {"cache": snap}
 
+    def _confirm(call: ServiceCall, key: str, item_id: Any = None) -> None:
+        """Show the result of a command soon, like the entities do."""
+        _get_coordinator(hass, call.data.get("entry_id")).async_confirm_command(key, item_id)
+
     # ---------- DOORS ----------
     async def management_set_door_status(call: ServiceCall):
         client = _get_client(hass, call.data.get("entry_id"))
         res = await client.set_door_status(call.data["door_id"], call.data["status"])
+        _confirm(call, "doors", call.data["door_id"])
         _fire(hass, f"{DOMAIN}_management_set_door_status_result", {"result": res})
         return {"result": res}
 
@@ -322,12 +332,8 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
             client = _get_client(hass, entry_id)
             await client.set_door_status(door_id, status)
+            _get_coordinator(hass, entry_id).async_confirm_command("doors", door_id)
             handled.append({"entity_id": eid, "ok": True, "entry_id": entry_id, "door_id": door_id})
-
-        # Refresh only once per unique entry id
-        for entry_id in sorted({h.get("entry_id") for h in handled if h.get("ok") and h.get("entry_id")}) :
-            coord = _get_coordinator(hass, entry_id)
-            await coord.async_request_group_refresh("doors")
 
         return {"handled": handled}
 
@@ -516,6 +522,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         try:
             client = _get_client(hass, call.data.get("entry_id"))
             res = await client.set_global_door_control(bool(call.data["active"]))
+            _confirm(call, "global_door_control")
             return {"result": res}
         except Exception as e:
             raise HomeAssistantError(str(e))
@@ -534,6 +541,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         try:
             client = _get_client(hass, call.data.get("entry_id"))
             res = await client.set_threat_level(int(call.data["level"]))
+            _confirm(call, "threat_level")
             return {"result": res}
         except Exception as e:
             raise HomeAssistantError(str(e))
@@ -563,6 +571,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 int(call.data["status"]),
                 int(call.data.get("io_type", 29)),
             )
+            _confirm(call, "io_outputs", call.data["output_id"])
             return {"result": res}
         except Exception as e:
             raise HomeAssistantError(str(e))

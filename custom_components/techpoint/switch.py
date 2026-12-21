@@ -6,10 +6,9 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import TechPointCoordinator
+from .coordinator import TechPointCoordinator, TechPointEntity
 from .device import make_device_context, build_device_info, entity_name
 
 # Serialize writes against the controller instead of firing them concurrently.
@@ -38,13 +37,13 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class TechPointOutputSwitch(CoordinatorEntity, SwitchEntity):
+class TechPointOutputSwitch(TechPointEntity, SwitchEntity):
     """User-defined output (ioType=29). State 2=active/on, 0=passive/off."""
 
     _attr_has_entity_name = True
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, out: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "io_outputs")
         self._entry_id = entry_id
         self._output_id = str(out.get("id", ""))
         self._attr_unique_id = f"{entry_id}_io_output_{self._output_id}"
@@ -78,12 +77,12 @@ class TechPointOutputSwitch(CoordinatorEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.set_io_userdefined(int(self._output_id), status=2)
-        await self.coordinator.async_request_group_refresh("outputs")
+        self.coordinator.async_confirm_command("io_outputs", self._output_id)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.set_io_userdefined(int(self._output_id), status=0)
-        await self.coordinator.async_request_group_refresh("outputs")
+        self.coordinator.async_confirm_command("io_outputs", self._output_id)
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -96,7 +95,7 @@ class TechPointOutputSwitch(CoordinatorEntity, SwitchEntity):
         }
 
 
-class TechPointGlobalDoorControlSwitch(CoordinatorEntity, SwitchEntity):
+class TechPointGlobalDoorControlSwitch(TechPointEntity, SwitchEntity):
     """Controller-level switch for TechPoint global door control.
 
     When ON, all doors where 'Enable global door control' is configured will open.
@@ -107,7 +106,7 @@ class TechPointGlobalDoorControlSwitch(CoordinatorEntity, SwitchEntity):
     _attr_icon = "mdi:door-open"
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "global_door_control")
         self._entry_id = entry_id
         self._attr_unique_id = f"{entry_id}_global_door_control"
 
@@ -133,9 +132,9 @@ class TechPointGlobalDoorControlSwitch(CoordinatorEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.set_global_door_control(True)
-        await self.coordinator.async_request_group_refresh("controller")
+        self.coordinator.async_confirm_command("global_door_control")
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.set_global_door_control(False)
-        await self.coordinator.async_request_group_refresh("controller")
+        self.coordinator.async_confirm_command("global_door_control")

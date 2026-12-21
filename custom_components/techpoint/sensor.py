@@ -6,11 +6,10 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_EVENT_LOG_UPDATED
-from .coordinator import TechPointCoordinator
+from .coordinator import TechPointCoordinator, TechPointEntity
 from .device import make_device_context, build_device_info, entity_name
 from .util import find_by_id, normalize_id
 
@@ -58,7 +57,7 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class TechPointDoorStatusSensor(CoordinatorEntity, SensorEntity):
+class TechPointDoorStatusSensor(TechPointEntity, SensorEntity):
     """Human friendly physical status for a door (open/held/forced/offline, etc.)."""
 
     _attr_has_entity_name = True
@@ -71,7 +70,7 @@ class TechPointDoorStatusSensor(CoordinatorEntity, SensorEntity):
         controller_name: str,
         door: dict[str, Any],
     ) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "doors")
         self._entry_id = entry_id
         self._grouping = grouping
         self._controller_name = controller_name
@@ -144,7 +143,7 @@ class TechPointDoorStatusSensor(CoordinatorEntity, SensorEntity):
 
 
 
-class TechPointCardholderCountSensor(CoordinatorEntity, SensorEntity):
+class TechPointCardholderCountSensor(TechPointEntity, SensorEntity):
     """Total number of cardholders registered in TechPoint."""
 
     _attr_has_entity_name = True
@@ -152,7 +151,7 @@ class TechPointCardholderCountSensor(CoordinatorEntity, SensorEntity):
     _attr_native_unit_of_measurement = "cardholders"
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, controller_name: str) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "cardholders_meta")
         self._entry_id = entry_id
         self._controller_name = controller_name
         self._attr_unique_id = f"{entry_id}_cardholder_count"

@@ -9,10 +9,9 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import TechPointCoordinator
+from .coordinator import TechPointCoordinator, TechPointEntity
 from .device import make_device_context, build_device_info, entity_name
 from .util import find_by_id, normalize_id
 
@@ -44,12 +43,12 @@ async def async_setup_entry(
         async_add_entities(entities)
 
 
-class TechPointZoneSensor(CoordinatorEntity, BinarySensorEntity):
+class TechPointZoneSensor(TechPointEntity, BinarySensorEntity):
     _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.SAFETY
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, zone: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "zones")
         self._entry_id = entry_id
         self._zone_id = zone.get("id")
         self._io_id = zone.get("io_id")
@@ -96,14 +95,14 @@ class TechPointZoneSensor(CoordinatorEntity, BinarySensorEntity):
         }
 
 
-class TechPointInputSensor(CoordinatorEntity, BinarySensorEntity):
+class TechPointInputSensor(TechPointEntity, BinarySensorEntity):
     """User-defined input (ioType=28). State 2=active, 0=passive."""
 
     _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.POWER
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, inp: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "io_inputs")
         self._entry_id = entry_id
         self._input_id = str(inp.get("id", ""))
         self._attr_unique_id = f"{entry_id}_io_input_{self._input_id}"
@@ -145,7 +144,7 @@ class TechPointInputSensor(CoordinatorEntity, BinarySensorEntity):
         }
 
 
-class TechPointDoorOpenSensor(CoordinatorEntity, BinarySensorEntity):
+class TechPointDoorOpenSensor(TechPointEntity, BinarySensorEntity):
     """Binary sensor that is ON when a door is physically open (position=4).
 
     Useful for automations such as "door held open" alerts.
@@ -155,7 +154,7 @@ class TechPointDoorOpenSensor(CoordinatorEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.DOOR
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, door: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "doors")
         self._entry_id = entry_id
         self._door_id = normalize_id(door.get("id"))
         self._attr_unique_id = f"{entry_id}_door_{self._door_id}_open"
@@ -198,7 +197,7 @@ class TechPointDoorOpenSensor(CoordinatorEntity, BinarySensorEntity):
         }
 
 
-class TechPointDoorSabotageSensor(CoordinatorEntity, BinarySensorEntity):
+class TechPointDoorSabotageSensor(TechPointEntity, BinarySensorEntity):
     """Binary sensor that is ON when a door reports a sabotage condition.
 
     Uses the issabotage field from doorStatus (API v1.13.0).
@@ -208,7 +207,7 @@ class TechPointDoorSabotageSensor(CoordinatorEntity, BinarySensorEntity):
     _attr_device_class = BinarySensorDeviceClass.TAMPER
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, door: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "doors")
         self._entry_id = entry_id
         self._door_id = normalize_id(door.get("id"))
         self._attr_unique_id = f"{entry_id}_door_{self._door_id}_sabotage"

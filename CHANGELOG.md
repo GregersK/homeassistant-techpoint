@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-21
+
+### Changed
+- **Fewer requests to the controller.**
+  - Data that no enabled entity uses is no longer fetched. An installation
+    without user-defined I/O and intrusion areas/zones goes from 36 to 8
+    requests per minute with the default intervals; disabling entities you
+    don't need stops their polling too.
+  - Realtime events refresh each data type at most every 5 seconds. A busy
+    door could make the doors be read 24 times a minute, now 12.
+  - Everything except the inputs takes at most about 15% of the controller's
+    time, so a slow controller is polled less often instead of being kept
+    busy. The inputs keep their interval.
+  - `homeassistant.update_entity` reads only that entity's data instead of
+    everything.
+- **Commands show in Home Assistant faster**, typically after 1-2 seconds
+  instead of about 10.
+  - The controller carries out a command after it has answered it, so the
+    refresh right after a command read the old state, and the new one was not
+    shown until the next poll. The state is now read back after half a second,
+    and again until the change shows.
+  - A command no longer waits behind a queue of polls, only for the request in
+    progress.
+- Entities are only written when something changed, instead of on every poll.
+- Diagnostics include the number of requests per minute and the response time
+  of each endpoint.
+
+### Fixed
+- If the controller did not answer while Home Assistant started, the
+  integration was set up without any entities until it was reloaded. Setup is
+  now retried automatically.
+- A single failed request for data with a 60-second interval (alarm zones,
+  global door control, threat level) still cleared it after 30 seconds. It is
+  now retried after 5 seconds and only cleared if it keeps failing.
+- An unresponsive controller is checked with one request every 10 seconds
+  instead of a request for every data type.
+
 ## [0.12.2] - 2026-12-08
 
 ### Fixed
