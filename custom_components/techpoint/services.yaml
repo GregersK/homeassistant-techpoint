@@ -2,7 +2,7 @@
 
 call_api:
   name: Call API
-  description: Kald et vilkarligt TechPoint endpoint (relativt til /api/v1).
+  description: Call any TechPoint API endpoint (path relative to /api/v1). Admins only.
   fields:
     entry_id:
       required: false
@@ -29,7 +29,7 @@ call_api:
 
 get_cache:
   name: Get cache
-  description: Emitter koordinatorens seneste snapshot (doors, areas, zones, events, ...).
+  description: Return the latest polled snapshot (doors, areas, zones, I/O, ...).
   fields:
     entry_id:
       required: false
@@ -53,40 +53,6 @@ management_set_door_status:
       selector:
         select:
           options: [Normal, Release, PermanentRelease, Secure, Block]
-
-aia_update_zone:
-  name: Update intrusion zone
-  description: PUT /aia/zones/{zoneId}
-  fields:
-    entry_id:
-      required: false
-      selector:
-        text: {}
-    zone_id:
-      required: true
-      selector:
-        text: {}
-    body:
-      required: true
-      selector:
-        object: {}
-
-aia_update_area:
-  name: Update intrusion area
-  description: PUT /aia/areas/{areaId}
-  fields:
-    entry_id:
-      required: false
-      selector:
-        text: {}
-    area_id:
-      required: true
-      selector:
-        text: {}
-    body:
-      required: true
-      selector:
-        object: {}
 
 access_get_groups:
   name: List access groups
@@ -335,7 +301,8 @@ config_set_io_userdefined:
 
 events_get:
   name: Get events
-  description: GET /events
+  description: >-
+    Fetch events from the controller's log (POST /events/filter). Card numbers and chip serials are left out.
   fields:
     entry_id:
       required: false
@@ -343,10 +310,14 @@ events_get:
         text: {}
     since:
       required: false
+      description: Only events after this time (local time unless it has a time zone).
+      example: "2026-12-22 08:00:00"
       selector:
         text: {}
     until:
       required: false
+      description: Only events before this time (local time unless it has a time zone).
+      example: "2026-12-22 16:00:00"
       selector:
         text: {}
     limit:
@@ -354,9 +325,10 @@ events_get:
       selector:
         number:
           min: 1
-          max: 10000
+          max: 1000
     filters:
       required: false
+      description: Other eventFilter fields, e.g. eventTypes or skipCount.
       selector:
         object: {}
 

@@ -2,6 +2,15 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from homeassistant.core import HomeAssistant
 
+
+class ControllerUnreachable(RuntimeError):
+    """The controller didn't answer (timeout, dropped connection, overloaded or offline)."""
+
+
+# HTTP statuses meaning the controller, not the request, is the problem.
+UNREACHABLE_STATUSES = frozenset({502, 503, 504})
+
+
 class BaseApiClient:
     def __init__(self, hass: HomeAssistant, base_url: str, entry_data: Dict[str, Any]) -> None:
         self.hass = hass
@@ -56,10 +65,7 @@ class BaseApiClient:
     async def list_zones(self) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
-    async def update_zone(self, zone_id: str | int, body: Dict[str, Any]) -> Any:
-        raise NotImplementedError
-
-    async def get_events(self, params: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    async def get_events(self, event_filter: Dict[str, Any]) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
     # ---- Generic ----

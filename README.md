@@ -2,7 +2,7 @@
 
 [![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-orange.svg)](https://opensource.org/licenses/BSD-2-Clause)
 [![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
-![Version](https://img.shields.io/badge/version-0.12.2-blue.svg)
+![Version](https://img.shields.io/badge/version-0.13.0-blue.svg)
 [![HA min version](https://img.shields.io/badge/Home%20Assistant-%3E%3D2026.3-blue.svg)](https://www.home-assistant.io/)
 
 Custom Home Assistant integration for **TechPoint Access Control Systems** (both cloud and LAN-based controllers).
@@ -99,7 +99,7 @@ To test the search from any computer on the controllers' network, run `python3 c
 | **Lock** | Door lock — lock (Secure) / unlock (Permanent release) |
 | **Select** | Door mode selection (Normal, Release, PermanentRelease, Secure, Block) |
 | **Button** | Pulse-open a door (momentary release) |
-| **Alarm Control Panel** | Area intrusion arm (away) / disarm |
+| **Alarm Control Panel** | Area intrusion arm (away) / disarm; shows *Triggered* while the area is in alarm |
 | **Binary Sensor** | Door open, door tamper, zone intrusion detection, user-defined inputs (ioType 28) |
 | **Switch** | User-defined outputs (ioType 29) — toggle active/passive; global door control |
 | **Sensor** | Door status, cardholder count, event log |
@@ -118,7 +118,15 @@ Each kind of data is fetched on its own schedule, so the time-critical inputs ca
 | Alarm zones | 60 s |
 | Other (global door control, threat level) | 60 s |
 
-Requests are sent one at a time. Door/area/zone names, the API version and the cardholder count are refreshed every 15 minutes. A command from Home Assistant, or a realtime event from the controller, refreshes only the data it concerns right away.
+Requests are sent one at a time. Door/area/zone names and the cardholder count are refreshed every 15 minutes. A command from Home Assistant, or a realtime event from the controller, refreshes only the data it concerns within a second or two.
+
+### Reducing the load on the controller
+
+- Data that no enabled entity uses is not fetched at all. If you don't use e.g. the alarm areas or the inputs, disable those entities in Home Assistant and their polling stops.
+- If [realtime events](#real-time-events-lan-only) report your door and alarm changes, polling them is only a safety net: set **Doors** and **Alarm areas** to 60 s.
+- On a slow controller, everything except the inputs is automatically polled less often than configured, so it takes at most about 15% of the controller's time.
+
+To see how hard the controller is worked, download the integration's diagnostics (**Settings → Devices & services → TechPoint → ⋮ → Download diagnostics**): `requests` shows the requests per minute and the response time of each endpoint.
 
 ## Device Grouping
 
@@ -134,8 +142,6 @@ The integration provides the following custom services:
 |---|---|
 | `techpoint.management_set_door_status` | Set door status by door ID (Normal, Release, PermanentRelease, Secure, Block) |
 | `techpoint.door_set_status_by_entity` | Set door status by selecting a TechPoint door entity |
-| `techpoint.aia_update_zone` | Update an intrusion zone |
-| `techpoint.aia_update_area` | Update an intrusion area |
 | `techpoint.access_list_cardholders` | List access cardholders |
 | `techpoint.access_list_cardholders_filter` | Filter cardholders |
 | `techpoint.access_create_cardholder` | Create a new cardholder — returns `cardholder_id` |
@@ -155,8 +161,8 @@ The integration provides the following custom services:
 | `techpoint.config_get_io_inputs` | List user-defined inputs with state — returns `inputs` list |
 | `techpoint.config_get_io_outputs` | List user-defined outputs with state — returns `outputs` list |
 | `techpoint.config_set_io_userdefined` | Set active (2) or passive (0) state on user-defined I/O |
-| `techpoint.events_get` | Query events with optional filters |
-| `techpoint.call_api` | Call any TechPoint API endpoint directly |
+| `techpoint.events_get` | Fetch events from the controller's log, with optional `since`, `until`, `limit` and `filters` — returns `events` |
+| `techpoint.call_api` | Call any TechPoint API endpoint directly (admins only) |
 | `techpoint.refresh` | Trigger an immediate data refresh |
 | `techpoint.get_cache` | Return the latest polled snapshot (doors, areas, zones, I/O, …) |
 | `techpoint.generate_dashboard_yaml` | Build ready-made Lovelace cards for this controller — returns `yaml` (see [Dashboard generator](#dashboard-generator)) |
@@ -164,6 +170,8 @@ The integration provides the following custom services:
 | `techpoint.cleanup_orphan_devices` | Remove legacy orphan devices |
 
 See `custom_components/techpoint/services.yaml` for full parameter documentation.
+
+Services that do something (set, create, update, delete, refresh, clean up) can be called with or without a `response_variable`; the ones that fetch data need one.
 
 > **Note:** The `entry_id` parameter is optional for all services. When only one TechPoint integration instance is configured, it is detected automatically.
 
@@ -181,7 +189,7 @@ You get one card per door (lock, open/tamper sensors, mode select, pulse button)
 
 When a door, zone, area or I/O is deleted on the TechPoint controller, its entities are removed automatically once several consecutive polls confirm it is gone, so a single failed request never deletes anything. Run `techpoint.cleanup_stale_entities` to clean up immediately.
 
-A single failed request never blanks entities: they keep their last values, reads are resent once if the connection was dropped, and the next poll retries right away. Only if the controller keeps failing for 30 seconds do entities show as unavailable/unknown; retries then back off (up to 5 min) and everything resumes as soon as the controller answers again — no reload needed.
+A single failed request never blanks entities: they keep their last values, reads are resent once if the connection was dropped, and it is retried after 5 seconds. Only if the controller keeps failing for 30 seconds do entities show as unavailable/unknown. A controller that does not answer is tried every 10 seconds, and everything resumes as soon as it answers again — no reload needed. If it does not answer while Home Assistant starts, setup is retried automatically.
 
 ## Access Management Package
 
@@ -202,7 +210,7 @@ The `examples/` directory contains a ready-to-use HA package for full cardholder
 
 1. Fill in the **Cardholder** fields (first name, last name, optional external ID)
 2. Enter a **Card number**
-3. Set **Valid from** and **Valid to** dates
+3. Set **Valid from** and **Valid to** dates (local time; they apply to the cardholder)
 4. Click **Load access groups** to populate the dropdowns
 5. Select up to 3 **Access groups**
 6. Click **Create cardholder, card & assign access**
@@ -238,6 +246,8 @@ Configure which event categories to receive under **Options** (all enabled by de
 - Alarm/intrusion events
 - Tamper/sabotage events
 - Error/fault events
+
+A controller has one webhook. If it is already used by another system, the integration leaves it alone and writes a warning in the log. To let Home Assistant take it over, open **Options** and save.
 
 The webhook only accepts calls from the configured controller address and is not reachable through Home Assistant Cloud. Its URL contains a random id and is shown on the **Options** page (admins only) for reference. On integration reload or update, the webhook registration is preserved — no manual reconfiguration in TechPoint is needed. The webhook is only removed when the integration is fully uninstalled.
 

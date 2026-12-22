@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable
+from typing import Any, Dict
 
+import voluptuous as vol
 import yaml
 
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .util import find_by_id, normalize_id, parse_techpoint_unique_id, UID_KIND_TO_DATA_KEY
+from .webhook import _safe_details
 
 
 def _resolve_entry_id(hass: HomeAssistant, entry_id: str | None) -> str:
@@ -108,6 +112,11 @@ def _stale_entity_ids_for_entry(
     ent_reg = er.async_get(hass)
     missing_counts: dict[str, int] = entry_data.setdefault("_stale_missing_counts", {})
 
+    # Most polls fetch only inputs or nothing with entities to check.
+    valid_ids = {k: _valid_ids_for_key(snapshot, k) for k in UID_KIND_TO_DATA_KEY.values() if k in ok_keys}
+    if not valid_ids:
+        return []
+
     stale: list[str] = []
     seen: set[str] = set()
 
@@ -119,12 +128,12 @@ def _stale_entity_ids_for_entry(
             continue
         kind, obj_id, _sub = parsed
         data_key = UID_KIND_TO_DATA_KEY[kind]
-        if data_key not in ok_keys:
+        if data_key not in valid_ids:
             # Not fetched (or failed) on this poll — don't trust absence, but keep
             # any running miss count so polls that skip this kind don't reset it.
             seen.add(ent.unique_id)
             continue
-        if obj_id in _valid_ids_for_key(snapshot, data_key):
+        if obj_id in valid_ids[data_key]:
             missing_counts.pop(ent.unique_id, None)
             continue
         seen.add(ent.unique_id)
@@ -237,6 +246,16 @@ def _int_id_local(v: Any):
         return None
 
 
+def _to_utc(value: Any) -> str:
+    """Convert a time (local unless it says otherwise) to the UTC format TechPoint uses."""
+    parsed = dt_util.parse_datetime(str(value))
+    if parsed is None:
+        raise ValueError(f"Invalid date and time: {value!r}")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+    return dt_util.as_utc(parsed).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 async def _fetch_max_id_via_filter(client, filter_key: str, limit: int = 1000, max_pages: int = 50):
     """Fetch records via TechPoint filter endpoints and return current max numeric id."""
     max_id = 0
@@ -245,7 +264,7 @@ async def _fetch_max_id_via_filter(client, filter_key: str, limit: int = 1000, m
         filter_body = {filter_key: {"limitCount": limit, "skipCount": skip}}
         if filter_key == "cardHolderFilter":
             raw = await client.list_card_holders_filter(filter_body)
-            records = raw.get("records", []) if isinstance(raw, dict) else (raw or [])
+            records = (raw.get("records") or []) if isinstance(raw, dict) else (raw or [])
         else:
             records = await client.list_cards_filter(filter_body)
         if not records:
@@ -280,15 +299,15 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
     # ---------- GENERIC ----------
     async def call_api(call: ServiceCall):
-        client = _get_client(hass, call.data.get("entry_id"))
-        res = await client.call_api(
-            call.data["method"],
-            call.data["path"],
-            call.data.get("params"),
-            call.data.get("body"),
-        )
-        _fire(hass, f"{DOMAIN}_call_api_result", {"result": res})
-        return {"result": res}
+        try:
+            client = _get_client(hass, call.data.get("entry_id"))
+            return {
+                "result": await client.call_api(
+                    call.data["method"], call.data["path"], call.data.get("params"), call.data.get("body")
+                )
+            }
+        except Exception as e:
+            raise HomeAssistantError(str(e))
 
     async def get_cache(call: ServiceCall):
         coord = _get_coordinator(hass, call.data.get("entry_id"))
@@ -296,10 +315,15 @@ async def async_register_services(hass: HomeAssistant) -> None:
         _fire(hass, f"{DOMAIN}_cache", {"entry_id": call.data.get("entry_id"), **snap})
         return {"cache": snap}
 
+    def _confirm(call: ServiceCall, key: str, item_id: Any = None) -> None:
+        """Show the result of a command soon, like the entities do."""
+        _get_coordinator(hass, call.data.get("entry_id")).async_confirm_command(key, item_id)
+
     # ---------- DOORS ----------
     async def management_set_door_status(call: ServiceCall):
         client = _get_client(hass, call.data.get("entry_id"))
         res = await client.set_door_status(call.data["door_id"], call.data["status"])
+        _confirm(call, "doors", call.data["door_id"])
         _fire(hass, f"{DOMAIN}_management_set_door_status_result", {"result": res})
         return {"result": res}
 
@@ -322,12 +346,8 @@ async def async_register_services(hass: HomeAssistant) -> None:
 
             client = _get_client(hass, entry_id)
             await client.set_door_status(door_id, status)
+            _get_coordinator(hass, entry_id).async_confirm_command("doors", door_id)
             handled.append({"entity_id": eid, "ok": True, "entry_id": entry_id, "door_id": door_id})
-
-        # Refresh only once per unique entry id
-        for entry_id in sorted({h.get("entry_id") for h in handled if h.get("ok") and h.get("entry_id")}) :
-            coord = _get_coordinator(hass, entry_id)
-            await coord.async_request_group_refresh("doors")
 
         return {"handled": handled}
 
@@ -373,19 +393,6 @@ async def async_register_services(hass: HomeAssistant) -> None:
         except Exception as e:
             raise HomeAssistantError(str(e))
 
-    # ---------- AIA ----------
-    async def aia_update_zone(call: ServiceCall):
-        client = _get_client(hass, call.data.get("entry_id"))
-        res = await client.update_zone(call.data["zone_id"], call.data["body"])
-        _fire(hass, f"{DOMAIN}_aia_update_zone_result", {"result": res})
-        return {"result": res}
-
-    async def aia_update_area(call: ServiceCall):
-        client = _get_client(hass, call.data.get("entry_id"))
-        res = await client.update_area(call.data["area_id"], call.data["body"])
-        _fire(hass, f"{DOMAIN}_aia_update_area_result", {"result": res})
-        return {"result": res}
-
     # ---------- ACCESS ----------
     async def access_get_groups(call: ServiceCall):
         try:
@@ -406,7 +413,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         try:
             client = _get_client(hass, call.data.get("entry_id"))
             raw = await client.list_card_holders_filter({"cardHolderFilter": {"limitCount": 1000, "skipCount": 0}})
-            records = raw.get("records", []) if isinstance(raw, dict) else (raw or [])
+            records = (raw.get("records") or []) if isinstance(raw, dict) else (raw or [])
             _fire(hass, f"{DOMAIN}_access_list_cardholders_result", {"result": records})
             return {"cardholders": records}
         except Exception as e:
@@ -419,7 +426,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
             if isinstance(flt, dict) and "cardHolderFilter" not in flt:
                 flt = {"cardHolderFilter": flt}
             raw = await client.list_card_holders_filter(flt)
-            records = raw.get("records", []) if isinstance(raw, dict) else (raw or [])
+            records = (raw.get("records") or []) if isinstance(raw, dict) else (raw or [])
             _fire(hass, f"{DOMAIN}_access_list_cardholders_filter_result", {"result": records})
             return {"cardholders": records}
         except Exception as e:
@@ -516,6 +523,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         try:
             client = _get_client(hass, call.data.get("entry_id"))
             res = await client.set_global_door_control(bool(call.data["active"]))
+            _confirm(call, "global_door_control")
             return {"result": res}
         except Exception as e:
             raise HomeAssistantError(str(e))
@@ -534,6 +542,7 @@ async def async_register_services(hass: HomeAssistant) -> None:
         try:
             client = _get_client(hass, call.data.get("entry_id"))
             res = await client.set_threat_level(int(call.data["level"]))
+            _confirm(call, "threat_level")
             return {"result": res}
         except Exception as e:
             raise HomeAssistantError(str(e))
@@ -563,74 +572,69 @@ async def async_register_services(hass: HomeAssistant) -> None:
                 int(call.data["status"]),
                 int(call.data.get("io_type", 29)),
             )
+            _confirm(call, "io_outputs", call.data["output_id"])
             return {"result": res}
         except Exception as e:
             raise HomeAssistantError(str(e))
 
     # ---------- EVENTS ----------
     async def events_get(call: ServiceCall):
-        entry_id = call.data.get("entry_id")
-        client = _get_client(hass, entry_id)
-        res = await client.get_events(
-            {
-                k: v
-                for k, v in {
-                    "since": call.data.get("since"),
-                    "until": call.data.get("until"),
-                    "limit": call.data.get("limit"),
-                    **(call.data.get("filters") or {}),
-                }.items()
-                if v not in (None, "")
-            }
-        )
-        coord = _get_coordinator(hass, entry_id)
-        if coord.data is None:
-            coord.data = {}
-        coord.data["events_recent"] = res or []
-        _fire(hass, f"{DOMAIN}_events", {"entry_id": entry_id, "events": res})
-        return {"events": res}
+        try:
+            client = _get_client(hass, call.data.get("entry_id"))
+            event_filter: Dict[str, Any] = {"limitCount": int(call.data.get("limit") or 100)}
+            for field, key in (("since", "greaterThenEventTime"), ("until", "lowerThenEventTime")):
+                if value := call.data.get(field):
+                    event_filter[key] = _to_utc(value)
+            event_filter.update(call.data.get("filters") or {})
+            events = await client.get_events(event_filter)
+            # Card numbers and chip serials stay on the controller, like for webhook events.
+            return {"events": [{**ev, "details": _safe_details(ev.get("details"))} for ev in events]}
+        except Exception as e:
+            raise HomeAssistantError(str(e))
 
-    # Register (with responses where useful)
-    hass.services.async_register(DOMAIN, "call_api", call_api, supports_response=SupportsResponse.ONLY)
+    # Register. Queries always return a response; actions only when asked for one, so
+    # they also work in automations and scripts without a response_variable.
+    # call_api reaches everything the API user can do, so it is for admins only.
+    async_register_admin_service(
+        hass, DOMAIN, "call_api", call_api,
+        schema=vol.Schema({}, extra=vol.ALLOW_EXTRA), supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(DOMAIN, "get_cache", get_cache, supports_response=SupportsResponse.ONLY)
 
-    hass.services.async_register(DOMAIN, "management_set_door_status", management_set_door_status, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "door_set_status_by_entity", door_set_status_by_entity, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "refresh", refresh, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "cleanup_orphan_devices", cleanup_orphan_devices, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "cleanup_stale_entities", cleanup_stale_entities, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "management_set_door_status", management_set_door_status, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "door_set_status_by_entity", door_set_status_by_entity, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "refresh", refresh, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "cleanup_orphan_devices", cleanup_orphan_devices, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "cleanup_stale_entities", cleanup_stale_entities, supports_response=SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "generate_dashboard_yaml", generate_dashboard_yaml, supports_response=SupportsResponse.ONLY)
-
-    hass.services.async_register(DOMAIN, "aia_update_zone", aia_update_zone, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "aia_update_area", aia_update_area, supports_response=SupportsResponse.ONLY)
 
     hass.services.async_register(DOMAIN, "access_get_groups", access_get_groups, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "access_get_static_types", access_get_static_types, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "access_list_cardholders", access_list_cardholders, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "access_list_cardholders_filter", access_list_cardholders_filter, supports_response=SupportsResponse.ONLY)
 
-    hass.services.async_register(DOMAIN, "access_create_cardholder", access_create_cardholder, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "access_update_cardholder", access_update_cardholder, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "access_delete_cardholder", access_delete_cardholder, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "access_create_cardholder", access_create_cardholder, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "access_update_cardholder", access_update_cardholder, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "access_delete_cardholder", access_delete_cardholder, supports_response=SupportsResponse.OPTIONAL)
 
     hass.services.async_register(DOMAIN, "access_list_cards", access_list_cards, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "access_list_cards_filter", access_list_cards_filter, supports_response=SupportsResponse.ONLY)
 
-    hass.services.async_register(DOMAIN, "access_create_card", access_create_card, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "access_update_card", access_update_card, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "access_delete_card", access_delete_card, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "access_create_card", access_create_card, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "access_update_card", access_update_card, supports_response=SupportsResponse.OPTIONAL)
+    hass.services.async_register(DOMAIN, "access_delete_card", access_delete_card, supports_response=SupportsResponse.OPTIONAL)
 
     hass.services.async_register(DOMAIN, "events_get", events_get, supports_response=SupportsResponse.ONLY)
 
     hass.services.async_register(DOMAIN, "management_get_global_door_control", management_get_global_door_control, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "management_set_global_door_control", management_set_global_door_control, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "management_set_global_door_control", management_set_global_door_control, supports_response=SupportsResponse.OPTIONAL)
 
     hass.services.async_register(DOMAIN, "management_get_threat_level", management_get_threat_level, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "management_set_threat_level", management_set_threat_level, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "management_set_threat_level", management_set_threat_level, supports_response=SupportsResponse.OPTIONAL)
 
     hass.services.async_register(DOMAIN, "config_get_io_inputs", config_get_io_inputs, supports_response=SupportsResponse.ONLY)
     hass.services.async_register(DOMAIN, "config_get_io_outputs", config_get_io_outputs, supports_response=SupportsResponse.ONLY)
-    hass.services.async_register(DOMAIN, "config_set_io_userdefined", config_set_io_userdefined, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register(DOMAIN, "config_set_io_userdefined", config_set_io_userdefined, supports_response=SupportsResponse.OPTIONAL)
 
 
 async def async_unregister_services(hass: HomeAssistant) -> None:
@@ -643,8 +647,6 @@ async def async_unregister_services(hass: HomeAssistant) -> None:
         "cleanup_orphan_devices",
         "cleanup_stale_entities",
         "generate_dashboard_yaml",
-        "aia_update_zone",
-        "aia_update_area",
         "access_get_groups",
         "access_get_static_types",
         "access_list_cardholders",

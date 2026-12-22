@@ -6,10 +6,9 @@ from homeassistant.components.lock import LockEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import TechPointCoordinator
+from .coordinator import TechPointCoordinator, TechPointEntity
 from .device import make_device_context, build_device_info, entity_name
 from .util import find_by_id, normalize_id
 
@@ -36,11 +35,11 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class TechPointDoorLock(CoordinatorEntity, LockEntity):
+class TechPointDoorLock(TechPointEntity, LockEntity):
     _attr_has_entity_name = True
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, door: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "doors")
         self._entry_id = entry_id
         self._door_id = normalize_id(door.get("id"))
         self._attr_unique_id = f"{entry_id}_door_{self._door_id}_lock"
@@ -76,13 +75,13 @@ class TechPointDoorLock(CoordinatorEntity, LockEntity):
     async def async_lock(self) -> None:
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.set_door_status(self._door_id, "Secure")
-        await self.coordinator.async_request_group_refresh("doors")
+        self.coordinator.async_confirm_command("doors", self._door_id)
 
     async def async_unlock(self) -> None:
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         # In TechPoint, 'unlock' typically maps to permanent release
         await client.set_door_status(self._door_id, "PermanentRelease")
-        await self.coordinator.async_request_group_refresh("doors")
+        self.coordinator.async_confirm_command("doors", self._door_id)
 
     @property
     def extra_state_attributes(self):

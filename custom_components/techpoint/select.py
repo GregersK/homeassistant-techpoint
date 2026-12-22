@@ -6,10 +6,9 @@ from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import TechPointCoordinator
+from .coordinator import TechPointCoordinator, TechPointEntity
 from .device import make_device_context, build_device_info, entity_name
 from .util import find_by_id, normalize_id
 
@@ -60,12 +59,12 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class TechPointDoorModeSelect(CoordinatorEntity, SelectEntity):
+class TechPointDoorModeSelect(TechPointEntity, SelectEntity):
     _attr_has_entity_name = True
     _attr_translation_key = "door_mode"
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str, door: dict[str, Any]) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "doors")
         self._entry_id = entry_id
         self._door_id = normalize_id(door.get("id"))
         self._attr_unique_id = f"{entry_id}_door_{self._door_id}_mode"
@@ -109,7 +108,7 @@ class TechPointDoorModeSelect(CoordinatorEntity, SelectEntity):
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         api_value = OPTION_TO_API.get(option, option)
         await client.set_door_status(self._door_id, api_value)
-        await self.coordinator.async_request_group_refresh("doors")
+        self.coordinator.async_confirm_command("doors", self._door_id)
 
     @property
     def extra_state_attributes(self):
@@ -137,7 +136,7 @@ _THREAT_LEVEL_TO_API: dict[str, int] = {
 _API_TO_THREAT_LEVEL: dict[int, str] = {v: k for k, v in _THREAT_LEVEL_TO_API.items()}
 
 
-class TechPointThreatLevelSelect(CoordinatorEntity, SelectEntity):
+class TechPointThreatLevelSelect(TechPointEntity, SelectEntity):
     """Controller-level select entity for TechPoint threat level (0–4).
 
     Level 0 disables threat-level periods; levels 1–4 activate them.
@@ -148,7 +147,7 @@ class TechPointThreatLevelSelect(CoordinatorEntity, SelectEntity):
     _attr_icon = "mdi:shield-alert"
 
     def __init__(self, coordinator: TechPointCoordinator, entry_id: str) -> None:
-        super().__init__(coordinator)
+        super().__init__(coordinator, "threat_level")
         self._entry_id = entry_id
         self._attr_unique_id = f"{entry_id}_threat_level"
         self._attr_options = _THREAT_LEVEL_OPTIONS
@@ -181,7 +180,7 @@ class TechPointThreatLevelSelect(CoordinatorEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         client = self.coordinator.hass.data[DOMAIN][self._entry_id]["client"]
         await client.set_threat_level(_THREAT_LEVEL_TO_API.get(option, 0))
-        await self.coordinator.async_request_group_refresh("controller")
+        self.coordinator.async_confirm_command("threat_level")
 
     @property
     def extra_state_attributes(self) -> dict:

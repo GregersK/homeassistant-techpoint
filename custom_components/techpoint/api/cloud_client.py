@@ -16,6 +16,7 @@ from ..const import (
     DEFAULT_AUTH_TYPE,
     DEFAULT_VERIFY_SSL_CLOUD,
 )
+from .base_client import UNREACHABLE_STATUSES, ControllerUnreachable
 from .lan_client import LanApiClient
 
 
@@ -92,7 +93,7 @@ class CloudApiClient(LanApiClient):
                     if not token:
                         # If device is offline, Cloud returns OK but jwtToken=null
                         is_online = js.get("isDeviceOnline")
-                        raise RuntimeError(
+                        raise ControllerUnreachable(
                             f"Cloud auth: jwtToken missing (isDeviceOnline={is_online}). "
                             "Check deviceId and that the device is online."
                         )
@@ -100,9 +101,9 @@ class CloudApiClient(LanApiClient):
                     self._token = str(token)
                     return self._token
             except asyncio.TimeoutError as e:
-                raise RuntimeError("Cloud auth timeout") from e
+                raise ControllerUnreachable("Cloud auth timeout") from e
             except ClientError as e:
-                raise RuntimeError(f"Cloud auth error: {e}") from e
+                raise ControllerUnreachable(f"Cloud auth error: {e}") from e
 
     async def _ensure_token(self) -> None:
         if self._token:
@@ -130,7 +131,7 @@ class CloudApiClient(LanApiClient):
         headers = self._headers()
 
         try:
-            async with self.session.request(
+            async with self._measured(method, path), self.session.request(
                 method,
                 url,
                 headers=headers,
@@ -151,9 +152,8 @@ class CloudApiClient(LanApiClient):
                     except Exception:
                         js_err = None
                     detail = js_err or txt
-                    raise RuntimeError(
-                        f"Cloud API error: {resp.status}, message={detail}, url='{url}'"
-                    )
+                    error = ControllerUnreachable if resp.status in UNREACHABLE_STATUSES else RuntimeError
+                    raise error(f"Cloud API error: {resp.status}, message={detail}, url='{url}'")
 
                 ctype = resp.headers.get("Content-Type", "")
                 if "json" in ctype:
@@ -164,9 +164,9 @@ class CloudApiClient(LanApiClient):
                 except Exception:
                     return txt
         except asyncio.TimeoutError as e:
-            raise RuntimeError("Cloud API timeout") from e
+            raise ControllerUnreachable("Cloud API timeout") from e
         except ClientError as e:
-            raise RuntimeError(f"Cloud API error: {e}") from e
+            raise ControllerUnreachable(f"Cloud API error: {e}") from e
 
     async def get_api_info(self) -> Any:
         """Return API version info (GET /info/api)."""

@@ -1,6 +1,7 @@
 from __future__ import annotations
 import asyncio, json, logging as _logging, time
-from typing import Any, Dict, Optional, List, Union
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict, Optional, List, Union
 
 _LOGGER = _logging.getLogger(__name__)
 
@@ -12,7 +13,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from ..const import CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL_LAN
 
-from .base_client import BaseApiClient
+from .base_client import UNREACHABLE_STATUSES, BaseApiClient, ControllerUnreachable
+from .. import endpoints_lan
 from ..endpoints_lan import (
     PATH_DOORS_CONFIG,
     PATH_DOORS_STATUS_LIST,
@@ -31,6 +33,7 @@ from ..endpoints_lan import (
     PATH_CARD_HOLDERS_FILTER,
     PATH_CARDS,
     PATH_CARDS_FILTER,
+    PATH_EVENTS_FILTER,
     PATH_EVENTS_WEBHOOK,
     PATH_EVENTS_STATIC_TYPES,
     PATH_GLOBAL_DOOR_CONTROL,
@@ -116,7 +119,12 @@ _READ_ONLY_POSTS = frozenset({
     PATH_INTRUSION_ZONES_CONFIG,
     PATH_CARD_HOLDERS_FILTER,
     PATH_CARDS_FILTER,
+    PATH_EVENTS_FILTER,
 })
+
+# Endpoints named in the request statistics; the rest (call_api) are counted as one,
+# since a free-form path doesn't belong in diagnostics.
+_KNOWN_PATHS = frozenset(v for k, v in vars(endpoints_lan).items() if k.startswith("PATH_")) | {"/info/api"}
 
 
 class LanApiClient(BaseApiClient):
@@ -132,6 +140,10 @@ class LanApiClient(BaseApiClient):
         # requests are sent one at a time over a reused keep-alive connection.
         self._request_lock = asyncio.Lock()
         self._config_cache: Dict[str, tuple[float, Any]] = {}
+        # Request statistics for diagnostics: how hard the controller is worked.
+        self._stats: Dict[str, Dict[str, float]] = {}
+        self._stats_since = time.monotonic()
+        self._connection_header: Optional[str] = None
 
     async def _cached_config(self, key: str, path: str, body: Any) -> Any:
         """Return a config response, refetching it at most every _CONFIG_CACHE_TTL_S."""
@@ -169,11 +181,11 @@ class LanApiClient(BaseApiClient):
                 if attempt + 1 < attempts:
                     _LOGGER.debug("TechPoint: connection dropped (%s), resending %s %s", e, method, path)
                     continue
-                raise RuntimeError(f"LAN API error: {e}") from e
+                raise ControllerUnreachable(f"LAN API error: {e}") from e
             except asyncio.TimeoutError as e:
-                raise RuntimeError("LAN API timeout") from e
+                raise ControllerUnreachable("LAN API timeout") from e
             except ClientError as e:
-                raise RuntimeError(f"LAN API error: {e}") from e
+                raise ControllerUnreachable(f"LAN API error: {e}") from e
 
     async def _send(
         self, method: str, path: str, params: Optional[Dict[str, Any]], body: Optional[Any]
@@ -188,9 +200,10 @@ class LanApiClient(BaseApiClient):
         if self.data.get("lan_username") or self.data.get("lan_password"):
             from aiohttp import BasicAuth
             auth = BasicAuth(self.data.get("lan_username") or "", self.data.get("lan_password") or "")
-        async with self._request_lock, self.session.request(
+        async with self._request_lock, self._measured(method, path), self.session.request(
             method, url, headers=headers, params=params, json=effective_body, auth=auth, timeout=25
         ) as resp:
+            self._connection_header = resp.headers.get("Connection")
             # Giv bedre fejlbeskeder end aiohttp's raise_for_status (som ikke viser body)
             if resp.status >= 400:
                 txt = await resp.text()
@@ -199,15 +212,52 @@ class LanApiClient(BaseApiClient):
                 except Exception:
                     js_err = None
                 detail = js_err or txt
-                raise RuntimeError(
-                    f"LAN API error: {resp.status}, message={detail}, url='{url}'"
-                )
+                error = ControllerUnreachable if resp.status in UNREACHABLE_STATUSES else RuntimeError
+                raise error(f"LAN API error: {resp.status}, message={detail}, url='{url}'")
             ctype = resp.headers.get("Content-Type", "")
             if "json" in ctype:
                 return await resp.json(content_type=None)
             txt = await resp.text()
             try: return json.loads(txt)
             except Exception: return txt
+
+    @asynccontextmanager
+    async def _measured(self, method: str, path: str) -> AsyncIterator[None]:
+        """Add a request's response time to the statistics."""
+        endpoint = f"{method} {path if path in _KNOWN_PATHS else '(other)'}"
+        st = self._stats.setdefault(endpoint, {"count": 0, "errors": 0, "total_s": 0.0, "max_s": 0.0})
+        started = time.monotonic()
+        try:
+            yield
+        except Exception:
+            st["errors"] += 1
+            raise
+        finally:
+            took = time.monotonic() - started
+            st["count"] += 1
+            st["total_s"] += took
+            st["max_s"] = max(st["max_s"], took)
+
+    def request_stats(self) -> Dict[str, Any]:
+        """Requests per minute and response times since the client was created."""
+        elapsed = max(1.0, time.monotonic() - self._stats_since)
+        busy = sum(st["total_s"] for st in self._stats.values())
+        return {
+            "minutes": round(elapsed / 60, 1),
+            "requests_per_minute": round(sum(st["count"] for st in self._stats.values()) * 60 / elapsed, 1),
+            "waiting_for_controller_percent": round(busy * 100 / elapsed, 1),
+            "connection_header": self._connection_header,
+            "endpoints": {
+                endpoint: {
+                    "count": st["count"],
+                    "errors": st["errors"],
+                    "average_ms": round(st["total_s"] * 1000 / st["count"]),
+                    "max_ms": round(st["max_s"] * 1000),
+                }
+                for endpoint, st in sorted(self._stats.items())
+                if st["count"]
+            },
+        }
 
     # ---------- Doors ----------
     async def list_doors(self) -> List[Dict[str, Any]]:
@@ -531,9 +581,27 @@ class LanApiClient(BaseApiClient):
             inner["password"] = str(password)
         return await self._request("POST", PATH_EVENTS_WEBHOOK, body={"eventWebHook": inner})
 
+    async def get_events_webhook(self) -> Any:
+        """Read the webhook configuration (GET /events/webhook)."""
+        return await self._request("GET", PATH_EVENTS_WEBHOOK)
+
     async def delete_events_webhook(self) -> Any:
         """Remove webhook configuration (DELETE /events/webhook)."""
         return await self._request("DELETE", PATH_EVENTS_WEBHOOK)
+
+    async def get_events(self, event_filter: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Fetch events from the controller's log (POST /events/filter)."""
+        return _records(await self._request("POST", PATH_EVENTS_FILTER, body={"eventFilter": event_filter}))
+
+    # ---------- Any endpoint ----------
+    async def call_api(
+        self, method: str, path: str, params: Optional[Dict[str, Any]] = None, body: Optional[Any] = None
+    ) -> Any:
+        """Call any endpoint, given relative to /api/v1 or with it."""
+        path = "/" + str(path).strip().lstrip("/")
+        if path.startswith("/api/v1/"):
+            path = path[len("/api/v1"):]
+        return await self._request(str(method).upper(), path, params=params, body=body)
 
     # ---------- Global door control (v1.13.0) ----------
     async def get_global_door_control(self) -> Any:

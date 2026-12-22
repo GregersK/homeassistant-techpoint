@@ -82,7 +82,12 @@ async def async_get_config_entry_diagnostics(
                 "doors": len(snap.get("doors") or []),
                 "zones": len(snap.get("zones") or []),
                 "areas": len(snap.get("areas") or []),
+                "inputs": len(snap.get("io_inputs") or []),
+                "outputs": len(snap.get("io_outputs") or []),
             }
+        # How hard the integration works the controller, and how fast it answers.
+        diag["polled_data"] = sorted(set(coordinator.async_contexts()))
+        diag["requests"] = data["client"].request_stats()
     except Exception:  # noqa: BLE001
         pass
 
