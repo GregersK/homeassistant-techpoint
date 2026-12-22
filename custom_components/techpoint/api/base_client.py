@@ -65,10 +65,7 @@ class BaseApiClient:
     async def list_zones(self) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
-    async def update_zone(self, zone_id: str | int, body: Dict[str, Any]) -> Any:
-        raise NotImplementedError
-
-    async def get_events(self, params: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    async def get_events(self, event_filter: Dict[str, Any]) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
     # ---- Generic ----

@@ -83,13 +83,33 @@ def _build_webhook_url(hass: HomeAssistant, entry_id: str) -> str:
     return f"{base.rstrip('/')}/api/webhook/{wid}"
 
 
+_EVENT_OPTIONS = (CONF_EVENTS_DOOR, CONF_EVENTS_ALARM, CONF_EVENTS_TAMPER, CONF_EVENTS_ERROR)
+
+
 def _enabled_categories(cfg: Dict[str, Any]) -> Tuple[bool, bool, bool, bool]:
-    return (
-        bool(cfg.get(CONF_EVENTS_DOOR)),
-        bool(cfg.get(CONF_EVENTS_ALARM)),
-        bool(cfg.get(CONF_EVENTS_TAMPER)),
-        bool(cfg.get(CONF_EVENTS_ERROR)),
-    )
+    # On for LAN until the options say otherwise, like the options form shows.
+    is_lan = cfg.get(CONF_MODE) == MODE_LAN
+    return tuple(bool(cfg.get(key, is_lan)) for key in _EVENT_OPTIONS)  # type: ignore[return-value]
+
+
+async def _controller_webhook(client, entry) -> str:
+    """Whose webhook the controller has: "none", "ours", "other" or "unknown".
+
+    A controller has one webhook, which may belong to another system.
+    """
+    try:
+        js = await client.get_events_webhook()
+    except Exception as err:  # noqa: BLE001
+        if "LAN API error: 404" in str(err):  # nothing registered
+            return "none"
+        _LOGGER.debug("TechPoint: could not read the controller's webhook: %s", err)
+        return "unknown"
+    hook = js.get("webHook") or js.get("eventWebHook") if isinstance(js, dict) else None
+    url = str((hook or {}).get("url") or "").rstrip("/")
+    if not url:
+        return "none"
+    # Before 0.11.0 the id was techpoint_<entry_id>.
+    return "ours" if url.rsplit("/", 1)[-1] in (_webhook_id(entry), f"{DOMAIN}_{entry.entry_id}") else "other"
 
 
 def _any_enabled(enabled: Tuple[bool, bool, bool, bool]) -> bool:
@@ -642,17 +662,19 @@ async def async_setup_realtime_events(hass: HomeAssistant, entry, client, cfg: D
 
     # If nothing is enabled: disable on TechPoint and unregister HA webhook.
     if not any(enabled):
-        try:
-            if hasattr(client, "delete_events_webhook"):
-                await client.delete_events_webhook()
-        except Exception:  # noqa: BLE001
-            pass
-
-        try:
-            async_unregister(hass, _webhook_id(entry))
-        except Exception:  # noqa: BLE001
-            pass
+        await async_remove_realtime_events(hass, entry, client)
         return
+
+    # Realtime events are on by default, but replacing a webhook that another system
+    # depends on takes an explicit choice in the options.
+    if not any(key in cfg for key in _EVENT_OPTIONS):
+        if (owner := await _controller_webhook(client, entry)) in ("other", "unknown"):
+            _LOGGER.warning(
+                "TechPoint: realtime events are not set up, because the controller's webhook %s. "
+                "To let Home Assistant take it over, open the integration's options and save them",
+                "is used by another system" if owner == "other" else "could not be read",
+            )
+            return
 
     host = _controller_host(cfg)
     allowed_ips: set = set()
@@ -738,14 +760,17 @@ async def async_unload_realtime_events(hass: HomeAssistant, entry, client) -> No
 async def async_remove_realtime_events(hass: HomeAssistant, entry, client) -> None:
     """Full cleanup — send DELETE to TechPoint and unregister HA handler.
 
-    Call this only on true removal/uninstall of the integration, not on reload.
+    Call this when the integration is removed or realtime events are switched off, not
+    on reload. A webhook that belongs to another system is left alone.
     """
+    if entry.data.get(CONF_MODE) != MODE_LAN:
+        return
     try:
-        if hasattr(client, "delete_events_webhook"):
+        if await _controller_webhook(client, entry) in ("ours", "unknown"):
             await client.delete_events_webhook()
-            _LOGGER.info("TechPoint: webhook DELETE sent to /events/webhook (integration removed)")
+            _LOGGER.info("TechPoint: webhook removed from the controller")
     except Exception:  # noqa: BLE001
-        pass
+        _LOGGER.debug("TechPoint: could not remove the webhook from the controller", exc_info=True)
 
     try:
         async_unregister(hass, _webhook_id(entry))

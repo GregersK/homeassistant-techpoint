@@ -82,6 +82,7 @@ PATH_CARDS           = "/access/cards"
 PATH_CARDS_FILTER    = "/access/cards/filter"
 
 # Events / WebHook
+PATH_EVENTS_FILTER = "/events/filter"                 # POST
 PATH_EVENTS_WEBHOOK = "/events/webhook"               # POST/DELETE
 PATH_EVENTS_STATIC_TYPES = "/events/static/types"     # GET
 

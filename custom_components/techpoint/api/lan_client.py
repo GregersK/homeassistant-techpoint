@@ -14,6 +14,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from ..const import CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL_LAN
 
 from .base_client import UNREACHABLE_STATUSES, BaseApiClient, ControllerUnreachable
+from .. import endpoints_lan
 from ..endpoints_lan import (
     PATH_DOORS_CONFIG,
     PATH_DOORS_STATUS_LIST,
@@ -32,6 +33,7 @@ from ..endpoints_lan import (
     PATH_CARD_HOLDERS_FILTER,
     PATH_CARDS,
     PATH_CARDS_FILTER,
+    PATH_EVENTS_FILTER,
     PATH_EVENTS_WEBHOOK,
     PATH_EVENTS_STATIC_TYPES,
     PATH_GLOBAL_DOOR_CONTROL,
@@ -117,7 +119,12 @@ _READ_ONLY_POSTS = frozenset({
     PATH_INTRUSION_ZONES_CONFIG,
     PATH_CARD_HOLDERS_FILTER,
     PATH_CARDS_FILTER,
+    PATH_EVENTS_FILTER,
 })
+
+# Endpoints named in the request statistics; the rest (call_api) are counted as one,
+# since a free-form path doesn't belong in diagnostics.
+_KNOWN_PATHS = frozenset(v for k, v in vars(endpoints_lan).items() if k.startswith("PATH_")) | {"/info/api"}
 
 
 class LanApiClient(BaseApiClient):
@@ -193,7 +200,7 @@ class LanApiClient(BaseApiClient):
         if self.data.get("lan_username") or self.data.get("lan_password"):
             from aiohttp import BasicAuth
             auth = BasicAuth(self.data.get("lan_username") or "", self.data.get("lan_password") or "")
-        async with self._request_lock, self._measured(f"{method} {path}"), self.session.request(
+        async with self._request_lock, self._measured(method, path), self.session.request(
             method, url, headers=headers, params=params, json=effective_body, auth=auth, timeout=25
         ) as resp:
             self._connection_header = resp.headers.get("Connection")
@@ -215,8 +222,9 @@ class LanApiClient(BaseApiClient):
             except Exception: return txt
 
     @asynccontextmanager
-    async def _measured(self, endpoint: str) -> AsyncIterator[None]:
+    async def _measured(self, method: str, path: str) -> AsyncIterator[None]:
         """Add a request's response time to the statistics."""
+        endpoint = f"{method} {path if path in _KNOWN_PATHS else '(other)'}"
         st = self._stats.setdefault(endpoint, {"count": 0, "errors": 0, "total_s": 0.0, "max_s": 0.0})
         started = time.monotonic()
         try:
@@ -573,9 +581,27 @@ class LanApiClient(BaseApiClient):
             inner["password"] = str(password)
         return await self._request("POST", PATH_EVENTS_WEBHOOK, body={"eventWebHook": inner})
 
+    async def get_events_webhook(self) -> Any:
+        """Read the webhook configuration (GET /events/webhook)."""
+        return await self._request("GET", PATH_EVENTS_WEBHOOK)
+
     async def delete_events_webhook(self) -> Any:
         """Remove webhook configuration (DELETE /events/webhook)."""
         return await self._request("DELETE", PATH_EVENTS_WEBHOOK)
+
+    async def get_events(self, event_filter: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Fetch events from the controller's log (POST /events/filter)."""
+        return _records(await self._request("POST", PATH_EVENTS_FILTER, body={"eventFilter": event_filter}))
+
+    # ---------- Any endpoint ----------
+    async def call_api(
+        self, method: str, path: str, params: Optional[Dict[str, Any]] = None, body: Optional[Any] = None
+    ) -> Any:
+        """Call any endpoint, given relative to /api/v1 or with it."""
+        path = "/" + str(path).strip().lstrip("/")
+        if path.startswith("/api/v1/"):
+            path = path[len("/api/v1"):]
+        return await self._request(str(method).upper(), path, params=params, body=body)
 
     # ---------- Global door control (v1.13.0) ----------
     async def get_global_door_control(self) -> Any:

@@ -28,6 +28,8 @@ STATE_MAP: dict[int, AlarmControlPanelState] = {
     4: AlarmControlPanelState.DISARMED,            # Disabled
     5: AlarmControlPanelState.ARMED_CUSTOM_BYPASS, # Isolated
 }
+# An alarm is reported in stateFlags; state stays "Set" (or "Unset") meanwhile.
+_FLAG_ALARM = 2
 
 
 async def async_setup_entry(
@@ -83,6 +85,8 @@ class TechPointAreaAlarm(TechPointEntity, AlarmControlPanelEntity):
     @property
     def alarm_state(self) -> AlarmControlPanelState | None:
         area = self._current() or {}
+        if _FLAG_ALARM in (area.get("state_flags") or ()):
+            return AlarmControlPanelState.TRIGGERED
         try:
             return STATE_MAP.get(int(area.get("state", 0)))
         except Exception:  # noqa: BLE001

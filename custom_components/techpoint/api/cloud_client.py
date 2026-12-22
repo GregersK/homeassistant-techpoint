@@ -131,7 +131,7 @@ class CloudApiClient(LanApiClient):
         headers = self._headers()
 
         try:
-            async with self._measured(f"{method} {path}"), self.session.request(
+            async with self._measured(method, path), self.session.request(
                 method,
                 url,
                 headers=headers,

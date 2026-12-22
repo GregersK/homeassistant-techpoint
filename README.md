@@ -99,7 +99,7 @@ To test the search from any computer on the controllers' network, run `python3 c
 | **Lock** | Door lock — lock (Secure) / unlock (Permanent release) |
 | **Select** | Door mode selection (Normal, Release, PermanentRelease, Secure, Block) |
 | **Button** | Pulse-open a door (momentary release) |
-| **Alarm Control Panel** | Area intrusion arm (away) / disarm |
+| **Alarm Control Panel** | Area intrusion arm (away) / disarm; shows *Triggered* while the area is in alarm |
 | **Binary Sensor** | Door open, door tamper, zone intrusion detection, user-defined inputs (ioType 28) |
 | **Switch** | User-defined outputs (ioType 29) — toggle active/passive; global door control |
 | **Sensor** | Door status, cardholder count, event log |
@@ -142,8 +142,6 @@ The integration provides the following custom services:
 |---|---|
 | `techpoint.management_set_door_status` | Set door status by door ID (Normal, Release, PermanentRelease, Secure, Block) |
 | `techpoint.door_set_status_by_entity` | Set door status by selecting a TechPoint door entity |
-| `techpoint.aia_update_zone` | Update an intrusion zone |
-| `techpoint.aia_update_area` | Update an intrusion area |
 | `techpoint.access_list_cardholders` | List access cardholders |
 | `techpoint.access_list_cardholders_filter` | Filter cardholders |
 | `techpoint.access_create_cardholder` | Create a new cardholder — returns `cardholder_id` |
@@ -163,8 +161,8 @@ The integration provides the following custom services:
 | `techpoint.config_get_io_inputs` | List user-defined inputs with state — returns `inputs` list |
 | `techpoint.config_get_io_outputs` | List user-defined outputs with state — returns `outputs` list |
 | `techpoint.config_set_io_userdefined` | Set active (2) or passive (0) state on user-defined I/O |
-| `techpoint.events_get` | Query events with optional filters |
-| `techpoint.call_api` | Call any TechPoint API endpoint directly |
+| `techpoint.events_get` | Fetch events from the controller's log, with optional `since`, `until`, `limit` and `filters` — returns `events` |
+| `techpoint.call_api` | Call any TechPoint API endpoint directly (admins only) |
 | `techpoint.refresh` | Trigger an immediate data refresh |
 | `techpoint.get_cache` | Return the latest polled snapshot (doors, areas, zones, I/O, …) |
 | `techpoint.generate_dashboard_yaml` | Build ready-made Lovelace cards for this controller — returns `yaml` (see [Dashboard generator](#dashboard-generator)) |
@@ -172,6 +170,8 @@ The integration provides the following custom services:
 | `techpoint.cleanup_orphan_devices` | Remove legacy orphan devices |
 
 See `custom_components/techpoint/services.yaml` for full parameter documentation.
+
+Services that do something (set, create, update, delete, refresh, clean up) can be called with or without a `response_variable`; the ones that fetch data need one.
 
 > **Note:** The `entry_id` parameter is optional for all services. When only one TechPoint integration instance is configured, it is detected automatically.
 
@@ -210,7 +210,7 @@ The `examples/` directory contains a ready-to-use HA package for full cardholder
 
 1. Fill in the **Cardholder** fields (first name, last name, optional external ID)
 2. Enter a **Card number**
-3. Set **Valid from** and **Valid to** dates
+3. Set **Valid from** and **Valid to** dates (local time; they apply to the cardholder)
 4. Click **Load access groups** to populate the dropdowns
 5. Select up to 3 **Access groups**
 6. Click **Create cardholder, card & assign access**
@@ -246,6 +246,8 @@ Configure which event categories to receive under **Options** (all enabled by de
 - Alarm/intrusion events
 - Tamper/sabotage events
 - Error/fault events
+
+A controller has one webhook. If it is already used by another system, the integration leaves it alone and writes a warning in the log. To let Home Assistant take it over, open **Options** and save.
 
 The webhook only accepts calls from the configured controller address and is not reachable through Home Assistant Cloud. Its URL contains a random id and is shown on the **Options** page (admins only) for reference. On integration reload or update, the webhook registration is preserved — no manual reconfiguration in TechPoint is needed. The webhook is only removed when the integration is fully uninstalled.
 
